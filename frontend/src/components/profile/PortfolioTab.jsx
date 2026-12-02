@@ -28,6 +28,7 @@ const ITEM_ICONS = {
   education: GraduationCap,
   project: FolderKanban,
   presentation: Presentation,
+  hobby: Sparkles,
 };
 const ITEM_TYPE_LABELS = {
   experience: 'Experience',
@@ -37,17 +38,18 @@ const ITEM_TYPE_LABELS = {
   education: 'Education',
   project: 'Project',
   presentation: 'Presentation / Competition',
+  hobby: 'Hobby / Interest',
 };
 // One colour per resume section; the tab, its panel and everything inside take it (see .rz in index.css)
 const TAB_ACCENT = { profile: 'sky', experience: 'amber', references: 'violet', notebook: 'teal', inbox: 'rose', work: 'orange' };
 const DEFAULT_CV_PREFERENCES = {
   showLocation: true, showPhone: true, showEmail: true, showLinks: true,
   showSummary: true, showSkills: true, showExperience: true, showResearch: true,
-  showEducation: true, showAchievements: true, showPresentations: true, showReferences: true,
+  showEducation: true, showAchievements: true, showPresentations: true, showHobbies: true, showReferences: true,
 };
 const CV_PREFERENCE_GROUPS = [
   { title: 'Contact details', options: [['showLocation', 'Location'], ['showPhone', 'Phone'], ['showEmail', 'Email'], ['showLinks', 'Website and social links']] },
-  { title: 'CV sections', options: [['showSummary', 'Professional summary'], ['showSkills', 'Skills and competencies'], ['showExperience', 'Experience and entrepreneurship'], ['showResearch', 'Research and innovation'], ['showEducation', 'Education and training'], ['showAchievements', 'Achievements and projects'], ['showPresentations', 'Presentations and competitions'], ['showReferences', 'References']] },
+  { title: 'CV sections', options: [['showSummary', 'Professional summary'], ['showSkills', 'Skills and competencies'], ['showExperience', 'Experience and entrepreneurship'], ['showResearch', 'Research and innovation'], ['showEducation', 'Education and training'], ['showAchievements', 'Achievements and projects'], ['showPresentations', 'Presentations and competitions'], ['showHobbies', 'Hobbies and interests'], ['showReferences', 'References']] },
 ];
 const EMPTY_ITEM_FORM = { itemType: 'experience', title: '', orgName: '', description: '', startDate: '', endDate: '', isPublic: true };
 const EMPTY_REFERENCE_FORM = { name: '', title: '', organization: '', email: '', phone: '', isPublic: true };
@@ -739,7 +741,7 @@ export default function PortfolioTab() {
         {activeTab === 'experience' && (
           <section className="rz-card">
             <div className="rz-section-title">
-              <h3>Experience, Education &amp; Achievements</h3>
+              <h3>Resume Entries</h3>
               <div className="rz-actions flex-wrap">
                 {cmmsMember && (
                   <button onClick={refreshCmms} disabled={isSyncing} className="rz-icon-btn" aria-label="Sync from CMMS" title="Sync from CMMS">
@@ -748,6 +750,7 @@ export default function PortfolioTab() {
                 )}
                 <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add a school or institution"><GraduationCap className="w-4 h-4" /> Add school</button>
                 <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add an achievement"><Award className="w-4 h-4" /> Achievement</button>
+                <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add a hobby or interest"><Sparkles className="w-4 h-4" /> Add hobby</button>
                 <button onClick={() => openAddItem()} className="rz-btn rz-btn-primary rz-btn-sm !px-2"><Plus className="w-4 h-4" /> Entry</button>
               </div>
             </div>
@@ -761,35 +764,39 @@ export default function PortfolioTab() {
                 <p className="rz-eyebrow">{editingItemId ? 'Edit entry' : 'New entry'}</p>
                 <div>
                   <label className="rz-label" htmlFor="rz-item-type">Type</label>
-                  <select id="rz-item-type" value={itemForm.itemType} onChange={(e) => setItemForm((f) => ({ ...f, itemType: e.target.value }))} className="rz-input">
+                  <select id="rz-item-type" value={itemForm.itemType} onChange={(e) => setItemForm((f) => ({ ...f, itemType: e.target.value, ...(e.target.value === 'hobby' ? { startDate: '', endDate: '' } : {}) }))} className="rz-input">
                     {Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{value === 'education' ? 'School / Institution' : value === 'achievement' ? 'Achievement / Award' : label}</option>)}
                   </select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="rz-label" htmlFor="rz-item-title">{itemForm.itemType === 'education' ? 'Qualification or course' : itemForm.itemType === 'achievement' ? 'Achievement or award' : 'Title'}</label>
-                    <input id="rz-item-title" value={itemForm.title} onChange={(e) => setItemForm((f) => ({ ...f, title: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'Diploma in Mechanical Engineering' : itemForm.itemType === 'achievement' ? 'Research award' : 'Operations Manager'} className="rz-input" />
+                    <label className="rz-label" htmlFor="rz-item-title">{itemForm.itemType === 'education' ? 'Qualification or course' : itemForm.itemType === 'achievement' ? 'Achievement or award' : itemForm.itemType === 'hobby' ? 'Hobby or interest' : 'Title'}</label>
+                    <input id="rz-item-title" value={itemForm.title} onChange={(e) => setItemForm((f) => ({ ...f, title: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'Diploma in Mechanical Engineering' : itemForm.itemType === 'achievement' ? 'Research award' : itemForm.itemType === 'hobby' ? 'Hiking or community robotics' : 'Operations Manager'} className="rz-input" />
                   </div>
                   <div>
-                    <label className="rz-label" htmlFor="rz-item-org">{itemForm.itemType === 'education' ? 'School or institution' : itemForm.itemType === 'achievement' ? 'Awarding organization' : 'Organization'}</label>
-                    <input id="rz-item-org" value={itemForm.orgName} onChange={(e) => setItemForm((f) => ({ ...f, orgName: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'School, college, or university' : 'Company or organization'} className="rz-input" />
+                    <label className="rz-label" htmlFor="rz-item-org">{itemForm.itemType === 'education' ? 'School or institution' : itemForm.itemType === 'achievement' ? 'Awarding organization' : itemForm.itemType === 'hobby' ? 'Group or context (optional)' : 'Organization'}</label>
+                    <input id="rz-item-org" value={itemForm.orgName} onChange={(e) => setItemForm((f) => ({ ...f, orgName: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'School, college, or university' : itemForm.itemType === 'hobby' ? 'Club, team, or community' : 'Company or organization'} className="rz-input" />
                   </div>
                 </div>
                 <div>
                   <label className="rz-label" htmlFor="rz-item-desc">Description</label>
-                  <textarea id="rz-item-desc" value={itemForm.description} onChange={(e) => setItemForm((f) => ({ ...f, description: e.target.value }))} placeholder="What you did and what you achieved" rows={3} className="rz-input" />
+                  <textarea id="rz-item-desc" value={itemForm.description} onChange={(e) => setItemForm((f) => ({ ...f, description: e.target.value }))} placeholder={itemForm.itemType === 'hobby' ? 'What you enjoy or practice' : 'What you did and what you achieved'} rows={3} className="rz-input" />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="rz-label" htmlFor="rz-item-start">Start</label>
-                    <input id="rz-item-start" type="date" value={itemForm.startDate} onChange={(e) => setItemForm((f) => ({ ...f, startDate: e.target.value }))} className="rz-input" />
-                  </div>
-                  <div>
-                    <label className="rz-label" htmlFor="rz-item-end">End</label>
-                    <input id="rz-item-end" type="date" value={itemForm.endDate} onChange={(e) => setItemForm((f) => ({ ...f, endDate: e.target.value }))} className="rz-input" />
-                  </div>
-                </div>
-                <p className="rz-hint -mt-1">Leave the end date empty if you're still here — it will read “Present”.</p>
+                {itemForm.itemType !== 'hobby' && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="rz-label" htmlFor="rz-item-start">Start</label>
+                        <input id="rz-item-start" type="date" value={itemForm.startDate} onChange={(e) => setItemForm((f) => ({ ...f, startDate: e.target.value }))} className="rz-input" />
+                      </div>
+                      <div>
+                        <label className="rz-label" htmlFor="rz-item-end">End</label>
+                        <input id="rz-item-end" type="date" value={itemForm.endDate} onChange={(e) => setItemForm((f) => ({ ...f, endDate: e.target.value }))} className="rz-input" />
+                      </div>
+                    </div>
+                    <p className="rz-hint -mt-1">Leave the end date empty if you're still here — it will read “Present”.</p>
+                  </>
+                )}
                 <label className="rz-pref-option w-fit">
                   <input type="checkbox" checked={itemForm.isPublic !== false} onChange={(e) => setItemForm((f) => ({ ...f, isPublic: e.target.checked }))} />
                   <span>Show this entry on my public CV</span>
@@ -837,10 +844,11 @@ export default function PortfolioTab() {
                 <div className="rz-empty">
                   <Briefcase className="w-8 h-8 mx-auto text-[color:rgb(var(--rz-rgb)/0.70)]" />
                   <p className="rz-serif">Your story starts here</p>
-                  <p className="text-sm">Add jobs, projects, education and achievements.</p>
+                  <p className="text-sm">Add work, education, achievements, projects and hobbies.</p>
                   <div className="flex flex-wrap justify-center gap-2 mt-4">
                     <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-primary"><GraduationCap className="w-4 h-4" /> Add school</button>
                     <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost"><Award className="w-4 h-4" /> Add achievement</button>
+                    <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-ghost"><Sparkles className="w-4 h-4" /> Add hobby</button>
                   </div>
                 </div>
               )

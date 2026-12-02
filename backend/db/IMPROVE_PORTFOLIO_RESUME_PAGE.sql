@@ -21,7 +21,7 @@ ALTER TABLE public.user_portfolios
 ALTER TABLE public.user_portfolio_items DROP CONSTRAINT IF EXISTS user_portfolio_items_item_type_check;
 ALTER TABLE public.user_portfolio_items
   ADD CONSTRAINT user_portfolio_items_item_type_check
-  CHECK (item_type IN ('experience', 'achievement', 'project', 'education', 'entrepreneurship', 'research', 'presentation'));
+  CHECK (item_type IN ('experience', 'achievement', 'project', 'education', 'entrepreneurship', 'research', 'presentation', 'hobby'));
 
 -- ── 3. References ────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.portfolio_references (

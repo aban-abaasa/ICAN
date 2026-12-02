@@ -25,20 +25,22 @@ const ITEM_ICONS = {
   education: GraduationCap,
   project: FolderKanban,
   presentation: Presentation,
+  hobby: Sparkles,
 };
 
 // Resume-style sections, in display order. Each pulls its rows from `items`
 // by item_type; `achievement`/`project` share one catch-all section so older
 // data (created before entrepreneurship/research/presentation existed)
 // still has somewhere to land.
-const SECTION_ACCENT = { work: 'amber', research: 'teal', education: 'fuchsia', achievements: 'orange', presentations: 'indigo' };
-const SECTION_PREFERENCE = { work: 'showExperience', research: 'showResearch', education: 'showEducation', achievements: 'showAchievements', presentations: 'showPresentations' };
+const SECTION_ACCENT = { work: 'amber', research: 'teal', education: 'fuchsia', achievements: 'orange', presentations: 'indigo', hobbies: 'rose' };
+const SECTION_PREFERENCE = { work: 'showExperience', research: 'showResearch', education: 'showEducation', achievements: 'showAchievements', presentations: 'showPresentations', hobbies: 'showHobbies' };
 const SECTIONS = [
   { key: 'achievements', title: 'Achievements & Projects', types: ['achievement', 'project'] },
   { key: 'work', title: 'Technical Experience & Entrepreneurship', types: ['experience', 'entrepreneurship'] },
   { key: 'research', title: 'Research & Innovation', types: ['research'] },
   { key: 'education', title: 'Education', types: ['education'] },
   { key: 'presentations', title: 'Presentations & Competitions', types: ['presentation'] },
+  { key: 'hobbies', title: 'Hobbies & Interests', types: ['hobby'] },
 ];
 
 function formatMonthYear(dateStr) {
@@ -153,6 +155,40 @@ function AchievementCard({ item }) {
       {item.org_name && <p className="pp-achievement-org">{item.org_name}</p>}
       <DescriptionBlock text={item.description} />
     </article>
+  );
+}
+
+function HobbyCard({ item }) {
+  return (
+    <article className="pp-hobby-card pp-avoid-break">
+      <h3 className="rz-serif text-base font-bold text-white leading-snug break-words">
+        <Sparkles className="inline-block w-4 h-4 mr-2 text-[color:rgb(var(--rz-rgb))]" aria-hidden="true" />
+        {item.title}
+      </h3>
+      {item.org_name && <p className="pp-achievement-org">{item.org_name}</p>}
+      <DescriptionBlock text={item.description} />
+    </article>
+  );
+}
+
+function TimelineList({ items }) {
+  return (
+    <ol className="rz-timeline">
+      {items.map((item) => {
+        const dateRange = formatDateRange(item);
+        return (
+          <li key={item.id} className="pp-avoid-break">
+            {dateRange && <p className="text-[0.7rem] font-semibold tracking-wider uppercase text-[color:var(--rz-gold-text)]">{dateRange}</p>}
+            <h3 className="rz-serif text-lg font-bold text-white leading-snug break-words">{item.title}</h3>
+            {item.org_name && <p className="text-sm text-slate-300 break-words">{item.org_name}</p>}
+            {item.source === 'cmms' && (
+              <span className="rz-badge mt-1.5 text-blue-300 bg-blue-500/10 border border-blue-500/30">Auto · CMMS</span>
+            )}
+            <DescriptionBlock text={item.description} />
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -298,6 +334,7 @@ async function downloadPortfolioResumePdf({ data, links }) {
     { preference: 'showResearch', title: 'Research and Innovation', types: ['research'] },
     { preference: 'showEducation', title: 'Education and Training', types: ['education'] },
     { preference: 'showPresentations', title: 'Presentations and Competitions', types: ['presentation'] },
+    { preference: 'showHobbies', title: 'Hobbies and Interests', types: ['hobby'] },
   ];
 
   if (preferences.showAchievements !== false) {
@@ -688,7 +725,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
             )}
 
             {data.portfolio?.summary && data.portfolio.preferences?.showSummary !== false && (
-              <details data-accent="sky" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.1s', animationFillMode: 'backwards' }}>
+              <details open data-accent="sky" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.1s', animationFillMode: 'backwards' }}>
                 <SectionHeading>Professional Summary</SectionHeading>
                 <div className="pp-cv-section-content">
                   <p className="text-slate-300 leading-relaxed whitespace-pre-wrap break-words">{data.portfolio.summary}</p>
@@ -697,7 +734,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
             )}
 
             {data.portfolio?.skills?.length > 0 && data.portfolio.preferences?.showSkills !== false && (
-              <details data-accent="violet" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.2s', animationFillMode: 'backwards' }}>
+              <details open data-accent="violet" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.2s', animationFillMode: 'backwards' }}>
                 <SectionHeading>Core Competencies &amp; Technical Skills</SectionHeading>
                 <div className="pp-cv-section-content">
                   <div className="flex flex-wrap gap-2">
@@ -723,6 +760,8 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
               if (sectionItems.length === 0) return null;
               const achievementItems = section.key === 'achievements' ? (itemsByType.achievement || []) : [];
               const projectItems = section.key === 'achievements' ? (itemsByType.project || []) : [];
+              const cmmsItems = section.key === 'work' ? sectionItems.filter((item) => item.source === 'cmms') : [];
+              const nonCmmsItems = section.key === 'work' ? sectionItems.filter((item) => item.source !== 'cmms') : sectionItems;
               const sectionTitle = section.key !== 'achievements'
                 ? section.title
                 : achievementItems.length && projectItems.length
@@ -733,7 +772,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
               return (
                 <details
                   key={section.key}
-                  open={section.key === 'achievements' && achievementItems.length > 0}
+                  open
                   data-accent={SECTION_ACCENT[section.key]}
                   className="pp-cv-section animate-fadeInUp"
                   style={{ animationDelay: `${0.3 + sIdx * 0.05}s`, animationFillMode: 'backwards' }}
@@ -769,23 +808,28 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
                           </div>
                         )}
                       </div>
+                    ) : section.key === 'hobbies' ? (
+                      <div className="pp-hobby-grid">
+                        {sectionItems.map((item) => <HobbyCard key={item.id} item={item} />)}
+                      </div>
+                    ) : section.key === 'work' ? (
+                      <div>
+                        {nonCmmsItems.length > 0 && <TimelineList items={nonCmmsItems} />}
+                        {cmmsItems.length > 0 && (
+                          <details className="pp-cv-auto-group">
+                            <summary className="rz-section-title pp-cv-summary pp-cv-auto-summary">
+                              <h3>Auto-tracked from CMMS</h3>
+                              <span className="pp-cv-count">{cmmsItems.length}</span>
+                              <ChevronDown className="pp-cv-chevron" aria-hidden="true" />
+                            </summary>
+                            <div className="pp-cv-section-content">
+                              <TimelineList items={cmmsItems} />
+                            </div>
+                          </details>
+                        )}
+                      </div>
                     ) : (
-                      <ol className="rz-timeline">
-                        {sectionItems.map((item) => {
-                        const dateRange = formatDateRange(item);
-                        return (
-                          <li key={item.id} className="pp-avoid-break">
-                            {dateRange && <p className="text-[0.7rem] font-semibold tracking-wider uppercase text-[color:var(--rz-gold-text)]">{dateRange}</p>}
-                            <h3 className="rz-serif text-lg font-bold text-white leading-snug break-words">{item.title}</h3>
-                            {item.org_name && <p className="text-sm text-slate-300 break-words">{item.org_name}</p>}
-                            {item.source === 'cmms' && (
-                              <span className="rz-badge mt-1.5 text-blue-300 bg-blue-500/10 border border-blue-500/30">Auto · CMMS</span>
-                            )}
-                            <DescriptionBlock text={item.description} />
-                          </li>
-                        );
-                        })}
-                      </ol>
+                      <TimelineList items={sectionItems} />
                     )}
                   </div>
                 </details>
@@ -793,7 +837,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
             })}
 
             {data.references?.length > 0 && data.portfolio?.preferences?.showReferences !== false && (
-              <details data-accent="emerald" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.55s', animationFillMode: 'backwards' }}>
+              <details open data-accent="emerald" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.55s', animationFillMode: 'backwards' }}>
                 <SectionHeading count={data.references.length}>References</SectionHeading>
                 <div className="pp-cv-section-content">
                   <div className="grid sm:grid-cols-2 gap-3">

@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS public.user_portfolio_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.ican_user_profiles(id) ON DELETE CASCADE,
   source VARCHAR(10) NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'cmms')),
-  item_type VARCHAR(20) NOT NULL DEFAULT 'experience' CHECK (item_type IN ('experience', 'achievement', 'project', 'education')),
+  item_type VARCHAR(20) NOT NULL DEFAULT 'experience' CHECK (item_type IN ('experience', 'achievement', 'project', 'education', 'hobby')),
   title VARCHAR(200) NOT NULL,
   org_name VARCHAR(200),
   description TEXT,
