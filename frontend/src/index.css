@@ -2948,6 +2948,10 @@ select.rz-input { appearance: none; background-image: linear-gradient(45deg, tra
   .pp-page .pp-achievement-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pp-page .pp-hobby-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 639px) {
+  .pp-page .rz-card { padding: 1rem 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  .pp-page header.rz-card { padding-top: 0; }
+}
 .rz-cv-preferences { padding: 1rem; border: 1px solid rgb(var(--rz-rgb) / 0.22); border-radius: 0.9rem; background: rgb(var(--rz-rgb) / 0.035); }
 .rz-pref-group { min-width: 0; padding: 0.75rem; border: 1px solid rgb(var(--rz-rgb) / 0.17); border-radius: 0.75rem; }
 .rz-pref-group legend { padding: 0 0.35rem; color: var(--rz-gold-text); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }

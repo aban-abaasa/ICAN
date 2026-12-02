@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS public.user_portfolio_items (
   start_date DATE,
   end_date DATE,
   metadata JSONB DEFAULT '{}'::jsonb,
-  is_public BOOLEAN DEFAULT true,
+  is_public BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );

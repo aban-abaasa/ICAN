@@ -23,6 +23,15 @@ ALTER TABLE public.user_portfolio_items
   ADD CONSTRAINT user_portfolio_items_item_type_check
   CHECK (item_type IN ('experience', 'achievement', 'project', 'education', 'entrepreneurship', 'research', 'presentation', 'hobby'));
 
+-- Older rows may have a NULL public flag. The editor treats NULL like the
+-- default (public), so normalize those rows to true before making that rule
+-- explicit; otherwise the public-read RLS policy hides existing schools and
+-- projects while the owner still sees them in My Resume.
+UPDATE public.user_portfolio_items SET is_public = true WHERE is_public IS NULL;
+ALTER TABLE public.user_portfolio_items
+  ALTER COLUMN is_public SET DEFAULT true,
+  ALTER COLUMN is_public SET NOT NULL;
+
 -- ── 3. References ────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.portfolio_references (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

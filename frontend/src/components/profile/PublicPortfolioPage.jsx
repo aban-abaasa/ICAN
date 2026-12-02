@@ -535,7 +535,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
         </div>
       )}
 
-      <div className="relative max-w-3xl mx-auto px-4 pt-5 pb-10 sm:pt-10 sm:pb-14">
+      <div className="relative w-full max-w-6xl 2xl:max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-10 sm:pt-10 sm:pb-14">
         {isLoading && (
           <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-[color:rgb(var(--rz-rgb))]" />
@@ -668,7 +668,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
             {!isOwnProfile && (
               <section
                 data-accent="emerald"
-                className="pp-noprint rz-card animate-fadeIn"
+                className="pp-noprint rz-card animate-fadeIn w-full max-w-4xl mx-auto"
                 style={{ animationDelay: '0.08s', animationFillMode: 'backwards' }}
               >
                 {call.callState === 'idle' ? (
