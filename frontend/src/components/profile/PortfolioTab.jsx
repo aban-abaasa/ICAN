@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ProductOfLink from '../ProductOfLink';
 import {
   Link2, Copy, Eye, Plus, Trash2, Edit2, RefreshCw, Upload, ShieldCheck,
@@ -91,6 +91,7 @@ export default function PortfolioTab() {
   const [showConversation, setShowConversation] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('profile');
+  const tabsNavRef = useRef(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
 
@@ -147,6 +148,19 @@ export default function PortfolioTab() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useEffect(() => {
+    const nav = tabsNavRef.current;
+    const selectedTab = nav?.querySelector('[aria-selected="true"]');
+    if (!nav || !selectedTab) return;
+    const navRect = nav.getBoundingClientRect();
+    const tabRect = selectedTab.getBoundingClientRect();
+    if (tabRect.left < navRect.left) {
+      nav.scrollBy({ left: tabRect.left - navRect.left - 8, behavior: 'smooth' });
+    } else if (tabRect.right > navRect.right) {
+      nav.scrollBy({ left: tabRect.right - navRect.right + 8, behavior: 'smooth' });
+    }
+  }, [activeTab]);
 
   const saveHandle = async () => {
     setSavingHandle(true);
@@ -546,7 +560,7 @@ export default function PortfolioTab() {
       </header>
 
       {/* Section tabs */}
-      <nav className="rz-tabs" role="tablist" aria-label="Resume sections">
+      <nav ref={tabsNavRef} className="rz-tabs" role="tablist" aria-label="Resume sections" tabIndex={0}>
         {tabs.map((t) => (
           <button key={t.id} role="tab" data-accent={TAB_ACCENT[t.id]} id={`rz-tab-${t.id}`} aria-selected={activeTab === t.id} aria-controls={`rz-panel-${t.id}`} className="rz-tab" onClick={() => setActiveTab(t.id)}>
             {t.label}
