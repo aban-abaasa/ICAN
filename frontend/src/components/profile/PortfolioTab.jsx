@@ -41,7 +41,7 @@ const ITEM_TYPE_LABELS = {
   hobby: 'Hobby / Interest',
 };
 // One colour per resume section; the tab, its panel and everything inside take it (see .rz in index.css)
-const TAB_ACCENT = { profile: 'sky', experience: 'amber', references: 'violet', notebook: 'teal', inbox: 'rose', work: 'orange' };
+const TAB_ACCENT = { profile: 'sky', experience: 'amber', hobbies: 'rose', references: 'violet', notebook: 'teal', inbox: 'rose', work: 'orange' };
 const DEFAULT_CV_PREFERENCES = {
   showLocation: true, showPhone: true, showEmail: true, showLinks: true,
   showSummary: true, showSkills: true, showExperience: true, showResearch: true,
@@ -243,8 +243,9 @@ export default function PortfolioTab() {
     return parts.join(' ') || 'Nothing was changed.';
   };
 
-  const manualItems = items.filter((i) => i.source === 'manual');
+  const manualItems = items.filter((i) => i.source === 'manual' && i.item_type !== 'hobby');
   const cmmsItems = items.filter((i) => i.source === 'cmms');
+  const hobbyItems = items.filter((i) => i.item_type === 'hobby');
 
   const openAddItem = (itemType = 'experience') => {
     setEditingItemId(null);
@@ -420,7 +421,7 @@ export default function PortfolioTab() {
     { done: skillList.length >= 3, label: 'List at least 3 skills', tab: 'profile' },
     { done: !!(form.location.trim() && (form.phone.trim() || form.contactEmail.trim())), label: 'Add location and a contact', tab: 'profile' },
     { done: linksList.some((l) => l.label.trim() && l.url.trim()), label: 'Link your LinkedIn or website', tab: 'profile' },
-    { done: items.length > 0, label: 'Add your first experience', tab: 'experience' },
+    { done: timelineItems.length > 0, label: 'Add your first experience', tab: 'experience' },
     { done: references.length > 0, label: 'Add a reference', tab: 'references' },
     { done: !!profile?.is_verified, label: 'Get verified', tab: 'profile' },
   ];
@@ -430,7 +431,8 @@ export default function PortfolioTab() {
 
   const tabs = [
     { id: 'profile', label: 'Profile' },
-    { id: 'experience', label: 'Experience', count: items.length },
+    { id: 'experience', label: 'Experience', count: timelineItems.length },
+    { id: 'hobbies', label: 'Hobbies', count: hobbyItems.length },
     { id: 'references', label: 'References', count: references.length },
     { id: 'notebook', label: 'Notebook' },
     { id: 'inbox', label: 'Inbox' },
@@ -596,7 +598,13 @@ export default function PortfolioTab() {
                   />
                 </div>
                 <div>
-                  <label className="rz-label" htmlFor="rz-skills">Skills &amp; competencies</label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="rz-label mb-0" htmlFor="rz-skills">Skills &amp; competencies</label>
+                    <label className="rz-pref-option !min-h-0 !text-xs">
+                      <input type="checkbox" checked={preferences.showSkills !== false} onChange={(e) => setPreferences((current) => ({ ...current, showSkills: e.target.checked }))} />
+                      <span>Show on public CV</span>
+                    </label>
+                  </div>
                   <textarea
                     id="rz-skills"
                     value={form.skills}
@@ -750,7 +758,6 @@ export default function PortfolioTab() {
                 )}
                 <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add a school or institution"><GraduationCap className="w-4 h-4" /> Add school</button>
                 <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add an achievement"><Award className="w-4 h-4" /> Achievement</button>
-                <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add a hobby or interest"><Sparkles className="w-4 h-4" /> Add hobby</button>
                 <button onClick={() => openAddItem()} className="rz-btn rz-btn-primary rz-btn-sm !px-2"><Plus className="w-4 h-4" /> Entry</button>
               </div>
             </div>
@@ -765,7 +772,7 @@ export default function PortfolioTab() {
                 <div>
                   <label className="rz-label" htmlFor="rz-item-type">Type</label>
                   <select id="rz-item-type" value={itemForm.itemType} onChange={(e) => setItemForm((f) => ({ ...f, itemType: e.target.value, ...(e.target.value === 'hobby' ? { startDate: '', endDate: '' } : {}) }))} className="rz-input">
-                    {Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{value === 'education' ? 'School / Institution' : value === 'achievement' ? 'Achievement / Award' : label}</option>)}
+                    {Object.entries(ITEM_TYPE_LABELS).filter(([value]) => value !== 'hobby').map(([value, label]) => <option key={value} value={value}>{value === 'education' ? 'School / Institution' : value === 'achievement' ? 'Achievement / Award' : label}</option>)}
                   </select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -844,12 +851,82 @@ export default function PortfolioTab() {
                 <div className="rz-empty">
                   <Briefcase className="w-8 h-8 mx-auto text-[color:rgb(var(--rz-rgb)/0.70)]" />
                   <p className="rz-serif">Your story starts here</p>
-                  <p className="text-sm">Add work, education, achievements, projects and hobbies.</p>
+                  <p className="text-sm">Add work, education, achievements and projects. Manage hobbies in the Hobbies tab.</p>
                   <div className="flex flex-wrap justify-center gap-2 mt-4">
                     <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-primary"><GraduationCap className="w-4 h-4" /> Add school</button>
                     <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost"><Award className="w-4 h-4" /> Add achievement</button>
-                    <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-ghost"><Sparkles className="w-4 h-4" /> Add hobby</button>
                   </div>
+                </div>
+              )
+            )}
+          </section>
+        )}
+
+        {activeTab === 'hobbies' && (
+          <section className="rz-card">
+            <div className="rz-section-title">
+              <h3>Hobbies &amp; Interests</h3>
+              <div className="rz-actions">
+                <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-primary rz-btn-sm"><Plus className="w-4 h-4" /> Add hobby</button>
+              </div>
+            </div>
+            <p className="rz-hint mb-4">Add personal interests that help people get to know you. Choose whether each one appears on your public CV.</p>
+
+            {itemForm?.itemType === 'hobby' && (
+              <div className="mb-5 p-4 rounded-xl border border-[color:rgb(var(--rz-rgb)/0.40)] bg-[rgb(var(--rz-rgb))]/[0.05] space-y-3">
+                <p className="rz-eyebrow">{editingItemId ? 'Edit hobby or interest' : 'New hobby or interest'}</p>
+                <div>
+                  <label className="rz-label" htmlFor="rz-hobby-title">Hobby or interest</label>
+                  <input id="rz-hobby-title" value={itemForm.title} onChange={(e) => setItemForm((f) => ({ ...f, title: e.target.value }))} placeholder="Hiking, reading, community robotics" className="rz-input" />
+                </div>
+                <div>
+                  <label className="rz-label" htmlFor="rz-hobby-context">Group or context <span className="normal-case text-slate-500">(optional)</span></label>
+                  <input id="rz-hobby-context" value={itemForm.orgName} onChange={(e) => setItemForm((f) => ({ ...f, orgName: e.target.value }))} placeholder="Club, team, or community" className="rz-input" />
+                </div>
+                <div>
+                  <label className="rz-label" htmlFor="rz-hobby-description">Details <span className="normal-case text-slate-500">(optional)</span></label>
+                  <textarea id="rz-hobby-description" value={itemForm.description} onChange={(e) => setItemForm((f) => ({ ...f, description: e.target.value }))} placeholder="What you enjoy or practice" rows={3} className="rz-input" />
+                </div>
+                <label className="rz-pref-option w-fit">
+                  <input type="checkbox" checked={itemForm.isPublic !== false} onChange={(e) => setItemForm((f) => ({ ...f, isPublic: e.target.checked }))} />
+                  <span>Show this hobby on my public CV</span>
+                </label>
+                {itemError && <p className="text-xs text-red-400" role="alert">{itemError}</p>}
+                <div className="flex gap-2 justify-end">
+                  <button onClick={() => { setItemForm(null); setEditingItemId(null); setItemError(null); }} className="rz-btn rz-btn-ghost">Cancel</button>
+                  <button onClick={saveItemForm} className="rz-btn rz-btn-primary">Save hobby</button>
+                </div>
+              </div>
+            )}
+
+            {hobbyItems.length > 0 ? (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {hobbyItems.map((item) => (
+                  <li key={item.id} className="p-4 rounded-xl bg-slate-950/40 border border-[color:rgb(var(--rz-rgb)/0.20)]">
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="rz-serif text-base font-bold text-white break-words">{item.title}</h4>
+                        {item.org_name && <p className="text-sm text-[color:var(--rz-gold-text)] mt-0.5 break-words">{item.org_name}</p>}
+                        {item.description && <p className="text-sm text-slate-400 mt-2 leading-relaxed whitespace-pre-line">{item.description}</p>}
+                        {item.is_public === false && <span className="rz-badge mt-2 text-slate-400 bg-slate-500/10 border border-slate-500/30">Private</span>}
+                      </div>
+                      {item.source === 'manual' && (
+                        <div className="flex flex-shrink-0 -mr-1.5 -mt-1">
+                          <button onClick={() => openEditItem(item)} className="rz-icon-btn" aria-label={`Edit ${item.title}`}><Edit2 className="w-4 h-4" /></button>
+                          <button onClick={() => removeItem(item.id)} className="rz-icon-btn danger" aria-label={`Remove ${item.title}`}><Trash2 className="w-4 h-4" /></button>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              !itemForm && (
+                <div className="rz-empty">
+                  <Sparkles className="w-8 h-8 mx-auto text-[color:rgb(var(--rz-rgb)/0.70)]" />
+                  <p className="rz-serif">Add interests that make your CV personal</p>
+                  <p className="text-sm">Examples: volunteering, sports, reading, or creative projects.</p>
+                  <button onClick={() => openAddItem('hobby')} className="rz-btn rz-btn-primary mt-4"><Plus className="w-4 h-4" /> Add your first hobby</button>
                 </div>
               )
             )}

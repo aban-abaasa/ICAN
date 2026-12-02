@@ -200,6 +200,11 @@ function pdfSafeText(value) {
     .replace(/\u2022/g, '-');
 }
 
+function normalizePortfolioSkills(value) {
+  const skills = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  return skills.map((skill) => String(skill || '').trim()).filter(Boolean);
+}
+
 async function downloadPortfolioResumePdf({ data, links }) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
@@ -209,6 +214,7 @@ async function downloadPortfolioResumePdf({ data, links }) {
   const contentWidth = pageWidth - margin * 2;
   const bottom = pageHeight - 17;
   const preferences = data.portfolio?.preferences || {};
+  const skills = normalizePortfolioSkills(data.portfolio?.skills);
   let y = 20;
 
   const ensureRoom = (height) => {
@@ -320,9 +326,9 @@ async function downloadPortfolioResumePdf({ data, links }) {
     addSection('Professional Summary');
     addParagraph(data.portfolio.summary, { size: 9.8, color: [55, 65, 81], lineHeight: 4.8, gapAfter: 1 });
   }
-  if (data.portfolio?.skills?.length && preferences.showSkills !== false) {
-    addSection('Core Competencies and Technical Skills');
-    addParagraph(data.portfolio.skills.join('  |  '), { size: 9.5, color: [55, 65, 81], lineHeight: 4.8, gapAfter: 1 });
+  if (skills.length && preferences.showSkills !== false) {
+    addSection('Skills and Competencies');
+    addParagraph(skills.join('  |  '), { size: 9.5, color: [55, 65, 81], lineHeight: 4.8, gapAfter: 1 });
   }
 
   const itemsByType = (data.items || []).reduce((grouped, item) => {
@@ -481,6 +487,8 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
     }
     return map;
   }, [data?.items]);
+
+  const portfolioSkills = useMemo(() => normalizePortfolioSkills(data?.portfolio?.skills), [data?.portfolio?.skills]);
 
   const contactLine = data?.portfolio
     ? [
@@ -733,12 +741,12 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
               </details>
             )}
 
-            {data.portfolio?.skills?.length > 0 && data.portfolio.preferences?.showSkills !== false && (
+            {portfolioSkills.length > 0 && data.portfolio.preferences?.showSkills !== false && (
               <details open data-accent="violet" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.2s', animationFillMode: 'backwards' }}>
-                <SectionHeading>Core Competencies &amp; Technical Skills</SectionHeading>
+                <SectionHeading>Skills &amp; Competencies</SectionHeading>
                 <div className="pp-cv-section-content">
                   <div className="flex flex-wrap gap-2">
-                    {data.portfolio.skills.map((skill) => (
+                    {portfolioSkills.map((skill) => (
                       <span key={skill} className="rz-chip">{skill}</span>
                     ))}
                   </div>
@@ -746,7 +754,15 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
               </details>
             )}
 
-            {data.items.length === 0 && !data.portfolio?.summary && !data.portfolio?.skills?.length && (
+            {!portfolioSkills.length && isOwnProfile && data.portfolio?.preferences?.showSkills !== false && (data.items.length > 0 || data.portfolio?.summary) && (
+              <section className="pp-noprint rz-card" data-accent="violet">
+                <div className="rz-section-title"><h2 className="rz-serif text-lg font-bold text-white">Skills &amp; Competencies</h2></div>
+                <p className="text-sm text-slate-400">No skills are listed yet. Add them in your My Resume profile to show this section here.</p>
+                <button onClick={startOwnPortfolio} className="rz-btn rz-btn-ghost rz-btn-sm mt-3">Edit resume skills</button>
+              </section>
+            )}
+
+            {data.items.length === 0 && !data.portfolio?.summary && !portfolioSkills.length && (
               <div className="rz-card rz-empty animate-fadeIn">
                 <FileText className="w-8 h-8 mx-auto text-[color:rgb(var(--rz-rgb)/0.70)]" />
                 <p className="rz-serif">Resume coming soon</p>
@@ -835,6 +851,13 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
                 </details>
               );
             })}
+
+            {!itemsByType.hobby?.length && isOwnProfile && data.portfolio?.preferences?.showHobbies !== false && (
+              <section className="pp-noprint rz-card" data-accent="rose">
+                <div className="rz-section-title"><h2 className="rz-serif text-lg font-bold text-white">Hobbies &amp; Interests</h2></div>
+                <p className="text-sm text-slate-400">Add hobbies from the Hobbies tab in My Resume to include them in your public CV.</p>
+              </section>
+            )}
 
             {data.references?.length > 0 && data.portfolio?.preferences?.showReferences !== false && (
               <details open data-accent="emerald" className="pp-cv-section animate-fadeInUp" style={{ animationDelay: '0.55s', animationFillMode: 'backwards' }}>
