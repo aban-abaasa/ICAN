@@ -40,8 +40,17 @@ const ITEM_TYPE_LABELS = {
 };
 // One colour per resume section; the tab, its panel and everything inside take it (see .rz in index.css)
 const TAB_ACCENT = { profile: 'sky', experience: 'amber', references: 'violet', notebook: 'teal', inbox: 'rose', work: 'orange' };
-const EMPTY_ITEM_FORM = { itemType: 'experience', title: '', orgName: '', description: '', startDate: '', endDate: '' };
-const EMPTY_REFERENCE_FORM = { name: '', title: '', organization: '', email: '', phone: '' };
+const DEFAULT_CV_PREFERENCES = {
+  showLocation: true, showPhone: true, showEmail: true, showLinks: true,
+  showSummary: true, showSkills: true, showExperience: true, showResearch: true,
+  showEducation: true, showAchievements: true, showPresentations: true, showReferences: true,
+};
+const CV_PREFERENCE_GROUPS = [
+  { title: 'Contact details', options: [['showLocation', 'Location'], ['showPhone', 'Phone'], ['showEmail', 'Email'], ['showLinks', 'Website and social links']] },
+  { title: 'CV sections', options: [['showSummary', 'Professional summary'], ['showSkills', 'Skills and competencies'], ['showExperience', 'Experience and entrepreneurship'], ['showResearch', 'Research and innovation'], ['showEducation', 'Education and training'], ['showAchievements', 'Achievements and projects'], ['showPresentations', 'Presentations and competitions'], ['showReferences', 'References']] },
+];
+const EMPTY_ITEM_FORM = { itemType: 'experience', title: '', orgName: '', description: '', startDate: '', endDate: '', isPublic: true };
+const EMPTY_REFERENCE_FORM = { name: '', title: '', organization: '', email: '', phone: '', isPublic: true };
 
 export default function PortfolioTab() {
   const { user, profile, getAvatarUrl, loadProfile } = useAuth();
@@ -53,6 +62,7 @@ export default function PortfolioTab() {
   const [handleSaved, setHandleSaved] = useState(false);
 
   const [form, setForm] = useState({ headline: '', summary: '', skills: '', links: {}, location: '', phone: '', contactEmail: '' });
+  const [preferences, setPreferences] = useState(DEFAULT_CV_PREFERENCES);
   const [linksList, setLinksList] = useState([]); // [{ label, url }] — edited as rows, saved as a {label: url} object
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
@@ -82,7 +92,7 @@ export default function PortfolioTab() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
 
-  const snapshotOf = (f, rows) => JSON.stringify({ f, rows });
+  const snapshotOf = (f, rows, prefs) => JSON.stringify({ f, rows, prefs });
 
   const load = async () => {
     if (!user?.id) return;
@@ -107,10 +117,12 @@ export default function PortfolioTab() {
         phone: portfolio?.phone || '',
         contactEmail: portfolio?.contact_email || '',
       };
+      const loadedPreferences = { ...DEFAULT_CV_PREFERENCES, ...(portfolio?.preferences || {}) };
       const loadedLinks = Object.entries(portfolio?.links || {}).map(([label, url]) => ({ label, url }));
       setForm(loadedForm);
+      setPreferences(loadedPreferences);
       setLinksList(loadedLinks);
-      setSavedSnapshot(snapshotOf(loadedForm, loadedLinks));
+      setSavedSnapshot(snapshotOf(loadedForm, loadedLinks, loadedPreferences));
       setItems(portfolioItems);
       setReferences(portfolioReferences);
       setCmmsMember(memberCheck);
@@ -179,8 +191,9 @@ export default function PortfolioTab() {
         location: form.location,
         phone: form.phone,
         contactEmail: form.contactEmail,
+        preferences,
       });
-      setSavedSnapshot(snapshotOf(form, linksList));
+      setSavedSnapshot(snapshotOf(form, linksList, preferences));
       setProfileSaved(true);
       setTimeout(() => setProfileSaved(false), 2500);
     } catch (err) {
@@ -231,10 +244,10 @@ export default function PortfolioTab() {
   const manualItems = items.filter((i) => i.source === 'manual');
   const cmmsItems = items.filter((i) => i.source === 'cmms');
 
-  const openAddItem = () => {
+  const openAddItem = (itemType = 'experience') => {
     setEditingItemId(null);
     setItemError(null);
-    setItemForm(EMPTY_ITEM_FORM);
+    setItemForm({ ...EMPTY_ITEM_FORM, itemType });
   };
 
   const openEditItem = (item) => {
@@ -247,6 +260,7 @@ export default function PortfolioTab() {
       description: item.description || '',
       startDate: item.start_date || '',
       endDate: item.end_date || '',
+      isPublic: item.is_public !== false,
     });
   };
 
@@ -297,6 +311,7 @@ export default function PortfolioTab() {
       organization: ref.organization || '',
       email: ref.email || '',
       phone: ref.phone || '',
+      isPublic: ref.is_public !== false,
     });
   };
 
@@ -389,7 +404,7 @@ export default function PortfolioTab() {
     );
   }
 
-  const isDirty = savedSnapshot !== snapshotOf(form, linksList);
+  const isDirty = savedSnapshot !== snapshotOf(form, linksList, preferences);
   const displayName = profile?.full_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Your Name';
   const avatarUrl = getAvatarUrl?.();
   const skillList = form.skills.split(',').map((s) => s.trim()).filter(Boolean);
@@ -613,7 +628,7 @@ export default function PortfolioTab() {
                       <input id="rz-email" type="email" value={form.contactEmail} onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))} placeholder="you@example.com" className="rz-input" />
                     </div>
                   </div>
-                  <p className="rz-hint mt-2">Shown on your public page only if filled in — leave blank to keep them private.</p>
+                  <p className="rz-hint mt-2">Use the CV preferences below to choose which saved details appear publicly.</p>
                 </div>
 
                 <div className="rz-rule !my-2" />
@@ -636,6 +651,32 @@ export default function PortfolioTab() {
                     {linksList.length === 0 && <p className="rz-hint">No links yet — LinkedIn, GitHub or a personal site all work well.</p>}
                   </div>
                 </div>
+
+                <div className="rz-rule !my-2" />
+
+                <section className="rz-cv-preferences" aria-labelledby="rz-cv-preferences-title">
+                  <div className="mb-3">
+                    <p id="rz-cv-preferences-title" className="rz-eyebrow">Public CV preferences</p>
+                    <p className="rz-hint mt-1">Choose which contact details and resume sections people can see. Your private entries stay in your profile.</p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {CV_PREFERENCE_GROUPS.map((group) => (
+                      <fieldset key={group.title} className="rz-pref-group">
+                        <legend>{group.title}</legend>
+                        {group.options.map(([key, label]) => (
+                          <label key={key} className="rz-pref-option">
+                            <input
+                              type="checkbox"
+                              checked={preferences[key] !== false}
+                              onChange={(e) => setPreferences((current) => ({ ...current, [key]: e.target.checked }))}
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    ))}
+                  </div>
+                </section>
 
                 <div className="rz-rule !my-2" />
 
@@ -698,14 +739,16 @@ export default function PortfolioTab() {
         {activeTab === 'experience' && (
           <section className="rz-card">
             <div className="rz-section-title">
-              <h3>Experience &amp; Achievements</h3>
-              <div className="rz-actions">
+              <h3>Experience, Education &amp; Achievements</h3>
+              <div className="rz-actions flex-wrap">
                 {cmmsMember && (
                   <button onClick={refreshCmms} disabled={isSyncing} className="rz-icon-btn" aria-label="Sync from CMMS" title="Sync from CMMS">
                     <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
                   </button>
                 )}
-                <button onClick={openAddItem} className="rz-btn rz-btn-primary rz-btn-sm"><Plus className="w-4 h-4" /> Add</button>
+                <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add a school or institution"><GraduationCap className="w-4 h-4" /> Add school</button>
+                <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost rz-btn-sm !px-2" title="Manually add an achievement"><Award className="w-4 h-4" /> Achievement</button>
+                <button onClick={() => openAddItem()} className="rz-btn rz-btn-primary rz-btn-sm !px-2"><Plus className="w-4 h-4" /> Entry</button>
               </div>
             </div>
 
@@ -719,17 +762,17 @@ export default function PortfolioTab() {
                 <div>
                   <label className="rz-label" htmlFor="rz-item-type">Type</label>
                   <select id="rz-item-type" value={itemForm.itemType} onChange={(e) => setItemForm((f) => ({ ...f, itemType: e.target.value }))} className="rz-input">
-                    {Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(ITEM_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{value === 'education' ? 'School / Institution' : value === 'achievement' ? 'Achievement / Award' : label}</option>)}
                   </select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="rz-label" htmlFor="rz-item-title">Title</label>
-                    <input id="rz-item-title" value={itemForm.title} onChange={(e) => setItemForm((f) => ({ ...f, title: e.target.value }))} placeholder="Operations Manager" className="rz-input" />
+                    <label className="rz-label" htmlFor="rz-item-title">{itemForm.itemType === 'education' ? 'Qualification or course' : itemForm.itemType === 'achievement' ? 'Achievement or award' : 'Title'}</label>
+                    <input id="rz-item-title" value={itemForm.title} onChange={(e) => setItemForm((f) => ({ ...f, title: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'Diploma in Mechanical Engineering' : itemForm.itemType === 'achievement' ? 'Research award' : 'Operations Manager'} className="rz-input" />
                   </div>
                   <div>
-                    <label className="rz-label" htmlFor="rz-item-org">Organization</label>
-                    <input id="rz-item-org" value={itemForm.orgName} onChange={(e) => setItemForm((f) => ({ ...f, orgName: e.target.value }))} placeholder="Company or institution" className="rz-input" />
+                    <label className="rz-label" htmlFor="rz-item-org">{itemForm.itemType === 'education' ? 'School or institution' : itemForm.itemType === 'achievement' ? 'Awarding organization' : 'Organization'}</label>
+                    <input id="rz-item-org" value={itemForm.orgName} onChange={(e) => setItemForm((f) => ({ ...f, orgName: e.target.value }))} placeholder={itemForm.itemType === 'education' ? 'School, college, or university' : 'Company or organization'} className="rz-input" />
                   </div>
                 </div>
                 <div>
@@ -747,6 +790,10 @@ export default function PortfolioTab() {
                   </div>
                 </div>
                 <p className="rz-hint -mt-1">Leave the end date empty if you're still here — it will read “Present”.</p>
+                <label className="rz-pref-option w-fit">
+                  <input type="checkbox" checked={itemForm.isPublic !== false} onChange={(e) => setItemForm((f) => ({ ...f, isPublic: e.target.checked }))} />
+                  <span>Show this entry on my public CV</span>
+                </label>
                 {itemError && <p className="text-xs text-red-400" role="alert">{itemError}</p>}
                 <div className="flex gap-2 justify-end">
                   <button onClick={() => { setItemForm(null); setEditingItemId(null); setItemError(null); }} className="rz-btn rz-btn-ghost">Cancel</button>
@@ -770,6 +817,7 @@ export default function PortfolioTab() {
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
                             <span className="rz-badge text-[color:var(--rz-gold-text)] bg-[rgb(var(--rz-rgb)/0.10)] border border-[color:rgb(var(--rz-rgb)/0.25)]"><Icon className="w-3 h-3" />{ITEM_TYPE_LABELS[item.item_type] || 'Experience'}</span>
                             {item.source === 'cmms' && <span className="rz-badge text-blue-300 bg-blue-500/10 border border-blue-500/30">Auto · CMMS</span>}
+                            {item.is_public === false && <span className="rz-badge text-slate-400 bg-slate-500/10 border border-slate-500/30">Private</span>}
                           </div>
                           {item.description && <p className="text-sm text-slate-400 mt-2 leading-relaxed whitespace-pre-line">{item.description}</p>}
                         </div>
@@ -790,7 +838,10 @@ export default function PortfolioTab() {
                   <Briefcase className="w-8 h-8 mx-auto text-[color:rgb(var(--rz-rgb)/0.70)]" />
                   <p className="rz-serif">Your story starts here</p>
                   <p className="text-sm">Add jobs, projects, education and achievements.</p>
-                  <button onClick={openAddItem} className="rz-btn rz-btn-primary mt-4"><Plus className="w-4 h-4" /> Add first entry</button>
+                  <div className="flex flex-wrap justify-center gap-2 mt-4">
+                    <button onClick={() => openAddItem('education')} className="rz-btn rz-btn-primary"><GraduationCap className="w-4 h-4" /> Add school</button>
+                    <button onClick={() => openAddItem('achievement')} className="rz-btn rz-btn-ghost"><Award className="w-4 h-4" /> Add achievement</button>
+                  </div>
                 </div>
               )
             )}
@@ -831,6 +882,10 @@ export default function PortfolioTab() {
                     <input id="rz-ref-phone" type="tel" value={referenceForm.phone} onChange={(e) => setReferenceForm((f) => ({ ...f, phone: e.target.value }))} placeholder="Optional" className="rz-input" />
                   </div>
                 </div>
+                <label className="rz-pref-option w-fit">
+                  <input type="checkbox" checked={referenceForm.isPublic !== false} onChange={(e) => setReferenceForm((f) => ({ ...f, isPublic: e.target.checked }))} />
+                  <span>Show this reference on my public CV</span>
+                </label>
                 {referenceError && <p className="text-xs text-red-400" role="alert">{referenceError}</p>}
                 <div className="flex gap-2 justify-end">
                   <button onClick={() => { setReferenceForm(null); setEditingReferenceId(null); setReferenceError(null); }} className="rz-btn rz-btn-ghost">Cancel</button>
@@ -846,6 +901,7 @@ export default function PortfolioTab() {
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1">
                         <h4 className="rz-serif text-base font-bold text-white break-words">{ref.name}</h4>
+                        {ref.is_public === false && <span className="rz-badge mt-1 text-slate-400 bg-slate-500/10 border border-slate-500/30">Private</span>}
                         {(ref.title || ref.organization) && (
                           <p className="text-sm text-[color:var(--rz-gold-text)] mt-0.5">{[ref.title, ref.organization].filter(Boolean).join(' — ')}</p>
                         )}

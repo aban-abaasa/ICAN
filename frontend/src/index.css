@@ -2920,6 +2920,29 @@ select.rz-input { appearance: none; background-image: linear-gradient(45deg, tra
 
 /* ==================== Public resume page (/portfolio/<handle>) ==================== */
 .pp-page a { text-underline-offset: 3px; }
+.pp-page .pp-cv-section { min-width: 0; }
+.pp-page .pp-cv-summary { list-style: none; cursor: pointer; gap: 0.55rem; margin-bottom: 0; }
+.pp-page .pp-cv-summary::-webkit-details-marker { display: none; }
+.pp-page .pp-cv-summary h2 { flex: 0 1 auto; min-width: 0; white-space: normal; }
+.pp-page .pp-cv-count { flex: none; min-width: 1.6rem; padding: 0.1rem 0.45rem; text-align: center; border-radius: 999px; background: rgb(var(--rz-rgb) / 0.12); color: var(--rz-gold-text); font-size: 0.72rem; font-weight: 700; }
+.pp-page .pp-cv-chevron { flex: none; width: 1rem; height: 1rem; color: rgb(var(--rz-rgb)); transition: transform 180ms ease; }
+.pp-page .pp-cv-section[open] > .pp-cv-summary .pp-cv-chevron { transform: rotate(180deg); }
+.pp-page .pp-cv-section[open] > .pp-cv-summary { margin-bottom: 0.75rem; }
+.pp-page .pp-cv-section-content { min-width: 0; }
+.pp-page .pp-cv-subheading { margin: 0 0 0.7rem; color: var(--rz-gold-text); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; }
+.pp-page .pp-achievement-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.pp-page .pp-achievement-card { min-width: 0; padding: 1rem; border: 1px solid rgb(var(--rz-rgb) / 0.28); border-left: 3px solid rgb(var(--rz-rgb)); border-radius: 0.8rem; background: linear-gradient(135deg, rgb(var(--rz-rgb) / 0.09), rgb(var(--rz-rgb-2) / 0.035)); }
+.pp-page .pp-achievement-label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--rz-gold-text); font-size: 0.68rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; }
+.pp-page .pp-achievement-date { color: #94a3b8; font-size: 0.68rem; font-weight: 700; text-align: right; }
+.pp-page .pp-achievement-org { margin-top: 0.25rem; color: #cbd5e1; font-size: 0.82rem; font-weight: 600; }
+@media (min-width: 640px) {
+  .pp-page .pp-achievement-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.rz-cv-preferences { padding: 1rem; border: 1px solid rgb(var(--rz-rgb) / 0.22); border-radius: 0.9rem; background: rgb(var(--rz-rgb) / 0.035); }
+.rz-pref-group { min-width: 0; padding: 0.75rem; border: 1px solid rgb(var(--rz-rgb) / 0.17); border-radius: 0.75rem; }
+.rz-pref-group legend { padding: 0 0.35rem; color: var(--rz-gold-text); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+.rz-pref-option { display: flex; align-items: center; gap: 0.55rem; min-height: 2.1rem; color: #cbd5e1; font-size: 0.82rem; cursor: pointer; }
+.rz-pref-option input { width: 1rem; height: 1rem; flex: none; accent-color: rgb(var(--rz-rgb-2)); }
 @media print {
   .pp-noprint { display: none !important; }
   .pp-page, .pp-page * { background: #fff !important; color: #1a1a1a !important; box-shadow: none !important; animation: none !important; border-color: #c9c2ad !important; backdrop-filter: none !important; }
@@ -2929,6 +2952,12 @@ select.rz-input { appearance: none; background-image: linear-gradient(45deg, tra
   .pp-page .rz-ring { padding: 0 !important; }
   .pp-page .pp-avoid-break { break-inside: avoid; }
   .pp-page .rz-card { border: 0 !important; padding: 0 0 1rem !important; }
+  .pp-page details.pp-cv-section:not([open]) > :not(summary) { display: block !important; }
+  .pp-page .pp-cv-summary { cursor: default; }
+  .pp-page .pp-cv-summary::after { display: none; }
+  .pp-page .pp-cv-chevron { display: none !important; }
+  .pp-page .pp-cv-section[open] > .pp-cv-summary { margin-bottom: 0.5rem; }
+  .pp-page .pp-cv-section { break-inside: avoid; }
 }
 
 /* Hide the scrollbar on horizontally scrolling chip rows and tab strips */

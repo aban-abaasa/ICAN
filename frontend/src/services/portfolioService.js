@@ -21,7 +21,7 @@ export async function getMyPortfolio(userId) {
   return { portfolio: portfolio || null, handle: profile?.handle || null };
 }
 
-export async function upsertPortfolio(userId, { headline, summary, skills, links, isPublic, location, phone, contactEmail } = {}) {
+export async function upsertPortfolio(userId, { headline, summary, skills, links, isPublic, location, phone, contactEmail, preferences } = {}) {
   const { data, error } = await supabase
     .from('user_portfolios')
     .upsert(
@@ -31,6 +31,7 @@ export async function upsertPortfolio(userId, { headline, summary, skills, links
         summary,
         skills: skills || [],
         links: links || {},
+        preferences: preferences || {},
         is_public: isPublic !== undefined ? isPublic : true,
         location: location || null,
         phone: phone || null,

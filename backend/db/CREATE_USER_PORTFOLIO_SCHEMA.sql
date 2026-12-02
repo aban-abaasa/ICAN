@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS public.user_portfolios (
   summary TEXT,
   skills TEXT[] DEFAULT '{}',
   links JSONB DEFAULT '{}'::jsonb,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   is_public BOOLEAN DEFAULT true,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()

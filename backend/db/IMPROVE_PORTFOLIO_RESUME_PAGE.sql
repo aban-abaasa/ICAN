@@ -14,7 +14,8 @@
 ALTER TABLE public.user_portfolios
   ADD COLUMN IF NOT EXISTS location VARCHAR(120),
   ADD COLUMN IF NOT EXISTS phone VARCHAR(50),
-  ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255);
+  ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- ── 2. New item_type categories for the timeline ────────────────────────────
 ALTER TABLE public.user_portfolio_items DROP CONSTRAINT IF EXISTS user_portfolio_items_item_type_check;
