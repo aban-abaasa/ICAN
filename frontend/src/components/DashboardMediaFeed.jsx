@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   Camera, Check, ChevronDown, ChevronUp, Monitor, PlayCircle, ExternalLink, Eye, Globe, LayoutGrid, Maximize2, Mic, MicOff,
-  Plus, Radio, Save, ScrollText, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
+  Plus, Radio, Save, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getPitchFlowFeed } from '../services/pitchingService';
@@ -550,7 +550,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
   const [liveState, setLiveState] = useState(null);
   const connectAfterShareRef = useRef(false);
   const [shareTitle, setShareTitle] = useState('Camera view');
-  const [shareLayout, setShareLayout] = useState('scroll');
   const [shareVisibility, setShareVisibility] = useState('password');
   const [sharePassword, setSharePassword] = useState('');
   const [shareExpiry, setShareExpiry] = useState('7d');
@@ -905,7 +904,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
     setShareBusy(true);
     const result = await createCameraSharePage({
       title: shareTitle.trim() || 'Camera view',
-      layout: shareLayout,
+      layout: 'grid',
       visibility: shareVisibility,
       password: shareVisibility === 'password' ? sharePassword : null,
       expiresAt: shareExpiryTimestamp(),
@@ -1452,20 +1451,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
                 <Share2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-cyan-300" />
                 <div>
                   <h4 className="text-sm font-bold text-white">Share this camera view</h4>
-                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or PIN-protected page in grid or swipe layout. The QR is for viewers; phone publisher keys are never shared. Choose which feeds viewers may record locally. IcanEra does not upload or retain recordings.</p>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or PIN-protected page that opens every selected camera together in one grid. Viewers can expand an individual camera. Phone publisher keys are never shared. Choose which feeds viewers may record locally.</p>
                 </div>
               </div>
               <form onSubmit={createShareLink} className="space-y-3">
                 <label className="block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-title">Page name</label>
                 <input id="ican-camera-share-title" value={shareTitle} onChange={(event) => setShareTitle(event.target.value)} maxLength={120} placeholder="Warehouse cameras" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
 
-                <div>
-                  <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Viewer layout</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => setShareLayout('scroll')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'scroll' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><ScrollText className="h-3.5 w-3.5" /> Swipe feed</button>
-                    <button type="button" onClick={() => setShareLayout('grid')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'grid' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><LayoutGrid className="h-3.5 w-3.5" /> Camera grid</button>
-                  </div>
-                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.05] px-3 py-2 text-xs text-cyan-100"><LayoutGrid className="h-4 w-4 flex-shrink-0" /> Shared links always open all selected cameras together in a live grid.</div>
 
                 <div>
                   <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Cameras on this link</p>

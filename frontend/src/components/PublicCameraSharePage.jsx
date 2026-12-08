@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Clock3, ExternalLink, LayoutGrid, LockKeyhole, Radio, Save, ScrollText, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Clock3, ExternalLink, LayoutGrid, LockKeyhole, Maximize2, Radio, Save, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { getCameraShareAccess, verifyCameraSharePassword } from '../services/cameraShareService';
 import useCommunityLive from '../hooks/useCommunityLive';
 
@@ -9,7 +9,7 @@ const expirationLabel = (value) => {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleString();
 };
 
-const PublicCameraTile = ({ camera, scrollLayout = false }) => {
+const PublicCameraTile = ({ camera, wide = false, onToggleWide }) => {
   const cardRef = useRef(null);
   const videoRef = useRef(null);
   const recorderRef = useRef(null);
@@ -41,10 +41,10 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
     }
     const observer = new IntersectionObserver((entries) => {
       setVisible(Boolean(entries[0]?.isIntersecting));
-    }, { root: scrollLayout ? node.parentElement : null, threshold: scrollLayout ? 0.45 : 0.15 });
+    }, { threshold: 0.15 });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [scrollLayout]);
+  }, []);
 
   useEffect(() => {
     if (!visible || !isPhoneCamera) {
@@ -159,7 +159,7 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
   }, []);
 
   return (
-    <article ref={cardRef} tabIndex={0} data-camera-tile="true" className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 ${scrollLayout ? 'h-full min-h-[340px] snap-start' : 'aspect-video'}`}>
+    <article ref={cardRef} tabIndex={0} data-camera-tile="true" className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 ${wide ? 'h-[calc(100dvh-8rem)] min-h-[320px]' : 'aspect-video'}`}>
       {(camera.playback_mode === 'iframe' || camera.playbackMode === 'iframe') && !error ? (
         <iframe src={visible ? camera.url : undefined} title={`${camera.name} live stream`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0" />
       ) : !error ? (
@@ -193,7 +193,10 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
           <Camera className="h-3.5 w-3.5 flex-shrink-0 text-cyan-300" />
           <span className="truncate">{camera.name}</span>
         </span>
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white ${isPhoneCamera && !phoneLive.remoteStream ? 'bg-slate-700/90' : 'bg-red-600/90'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> {isPhoneCamera && !phoneLive.remoteStream ? 'Waiting' : 'Live'}</span>
+        <div className="flex items-center gap-1.5">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white ${isPhoneCamera && !phoneLive.remoteStream ? 'bg-slate-700/90' : 'bg-red-600/90'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> {isPhoneCamera && !phoneLive.remoteStream ? 'Waiting' : 'Live'}</span>
+          {onToggleWide && <button type="button" onClick={onToggleWide} className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-black/65 px-2.5 text-[10px] font-bold text-white backdrop-blur hover:bg-black/85" aria-label={wide ? 'Return to camera grid' : `Open ${camera.name} wide`} title={wide ? 'Back to grid' : 'Open wide'}>{wide ? <LayoutGrid className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}<span className="hidden min-[380px]:inline">{wide ? 'All cameras' : 'Wide'}</span></button>}
+        </div>
       </div>
       {!error && !isEmbed && (
         <button type="button" onClick={toggleSound} className={`absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur ${soundBlocked ? 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(252,211,77,.6)]' : ''}`} aria-label={soundBlocked ? `Autoplay is muted; turn on sound for ${camera.name}` : muted ? `Turn on sound for ${camera.name}` : `Mute ${camera.name}`} title={soundBlocked ? 'Tap to enable sound after autoplay was blocked' : muted ? 'Turn sound on' : 'Mute'}>
@@ -217,6 +220,7 @@ const PublicCameraSharePage = ({ shareToken }) => {
   const [verifying, setVerifying] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [lockedUntil, setLockedUntil] = useState(null);
+  const [focusedCameraId, setFocusedCameraId] = useState('');
   const viewRef = useRef(null);
 
   useEffect(() => {
@@ -273,6 +277,8 @@ const PublicCameraSharePage = ({ shareToken }) => {
 
   const isExpired = lockedUntil && new Date(lockedUntil) > new Date();
   const formattedExpiry = expirationLabel(page?.expires_at);
+  const cameras = Array.isArray(page?.camera_sources) ? page.camera_sources : [];
+  const focusedCamera = cameras.find((camera) => camera.id === focusedCameraId);
 
   if (loading) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-sm text-slate-300"><span className="animate-pulse">Opening camera view…</span></main>;
@@ -312,18 +318,10 @@ const PublicCameraSharePage = ({ shareToken }) => {
     );
   }
 
-  const cameras = Array.isArray(page.camera_sources) ? page.camera_sources : [];
-  const grid = page.layout === 'grid';
   const handleRemoteKeys = (event) => {
     const scrollNode = viewRef.current;
     if (!scrollNode) return;
-    if (!grid && ['ArrowDown', 'PageDown', 'ArrowUp', 'PageUp'].includes(event.key)) {
-      event.preventDefault();
-      const direction = event.key === 'ArrowDown' || event.key === 'PageDown' ? 1 : -1;
-      scrollNode.scrollBy({ top: direction * scrollNode.clientHeight, behavior: 'smooth' });
-      return;
-    }
-    if (grid && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
+    if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
       const tiles = Array.from(scrollNode.querySelectorAll('[data-camera-tile]'));
       if (!tiles.length) return;
       event.preventDefault();
@@ -335,7 +333,7 @@ const PublicCameraSharePage = ({ shareToken }) => {
       tiles[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       return;
     }
-    if (grid && event.key === 'Enter' && event.target.matches?.('article[data-camera-tile]')) {
+    if (event.key === 'Enter' && event.target.matches?.('article[data-camera-tile]')) {
       const video = event.target.querySelector('video');
       if (video?.requestFullscreen) {
         event.preventDefault();
@@ -350,11 +348,11 @@ const PublicCameraSharePage = ({ shareToken }) => {
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300"><Radio className="h-3.5 w-3.5" /> Live camera view</p>
             <h1 className="mt-0.5 truncate text-base font-bold sm:text-xl">{page.title || 'Camera view'}</h1>
-            <p className="mt-0.5 text-[9px] text-slate-500 sm:text-[10px]">Use the speaker control for voice and TV remote arrows to move between feeds.</p>
+            <p className="mt-0.5 text-[9px] text-slate-500 sm:text-[10px]">All selected cameras appear together. Use Wide to focus one camera, or the speaker control for voice.</p>
           </div>
           <div className="flex flex-shrink-0 items-center gap-2 text-[10px] text-slate-400 sm:text-xs">
             <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5"><Camera className="h-3.5 w-3.5" /> {cameras.length}</span>
-            {grid ? <span title="Grid layout"><LayoutGrid className="h-4 w-4" /></span> : <span title="Scroll layout"><ScrollText className="h-4 w-4" /></span>}
+            <span title="All cameras in grid"><LayoutGrid className="h-4 w-4" /></span>
           </div>
         </div>
       </header>
@@ -363,13 +361,13 @@ const PublicCameraSharePage = ({ shareToken }) => {
 
       {cameras.length === 0 ? (
         <div className="mx-auto mt-12 max-w-xl px-5 text-center text-sm text-slate-400">The owner did not include any camera feeds in this view.</div>
-      ) : grid ? (
-        <section ref={viewRef} tabIndex={0} onKeyDown={handleRemoteKeys} aria-label="Camera grid. Use arrow keys to move between cameras." className="mx-auto grid max-w-7xl grid-cols-1 gap-3 p-3 outline-none sm:grid-cols-2 sm:gap-4 sm:p-6 xl:grid-cols-3">
-          {cameras.map((camera) => <PublicCameraTile key={camera.id} camera={camera} />)}
+      ) : focusedCamera ? (
+        <section ref={viewRef} tabIndex={0} onKeyDown={handleRemoteKeys} aria-label="Wide camera view" className="mx-auto max-w-[1800px] p-2 outline-none sm:p-6">
+          <PublicCameraTile key={`wide:${focusedCamera.id}`} camera={focusedCamera} wide onToggleWide={() => setFocusedCameraId('')} />
         </section>
       ) : (
-        <section ref={viewRef} tabIndex={0} onKeyDown={handleRemoteKeys} aria-label="Camera feed. Use up and down arrows to change cameras." className="mx-auto h-[calc(100dvh-6.5rem)] max-w-5xl snap-y snap-mandatory space-y-3 overflow-y-auto overscroll-contain px-3 py-3 outline-none sm:h-[calc(100dvh-7rem)] sm:px-6">
-          {cameras.map((camera) => <PublicCameraTile key={camera.id} camera={camera} scrollLayout />)}
+        <section ref={viewRef} tabIndex={0} onKeyDown={handleRemoteKeys} aria-label="Camera grid. Use arrow keys to move between cameras." className="mx-auto grid max-w-[1800px] grid-cols-2 gap-2 p-2 outline-none sm:gap-4 sm:p-6 xl:grid-cols-3">
+          {cameras.map((camera) => <PublicCameraTile key={camera.id} camera={camera} onToggleWide={() => setFocusedCameraId(camera.id)} />)}
         </section>
       )}
 
