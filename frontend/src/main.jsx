@@ -50,6 +50,14 @@ const pitchShareMatch = window.location.pathname.match(/^\/pitchin\/([^/]+)/);
 // sign-in-in-place treatment to invest, so it's wrapped the same way.
 const privateInviteMatch = window.location.pathname.match(/^\/invite\/([^/]+)/);
 const statusShareMatch = window.location.pathname.match(/^\/status\/([^/]+)/);
+// Public browser-only view of an owner's shared camera layout. The page and
+// password gate work without an ICAN account; its RPC only releases stream
+// URLs after the owner chose public access or the viewer proves the password.
+const cameraShareMatch = window.location.pathname.match(/^\/camera-share\/([a-f0-9]{48})\/?$/i);
+// A paired phone publisher carries its one-time key in the URL fragment,
+// which browsers do not send to the web server in requests or referrers.
+const phoneCameraPublishPath = /^\/camera-publish\/?$/.test(window.location.pathname);
+const phoneCameraPublisherToken = phoneCameraPublishPath ? window.location.hash.slice(1) : '';
 // A resume/portfolio share link (e.g. https://icanera.space/portfolio/<handle>)
 // must be viewable by anyone, signed in or not -- same reasoning as the
 // Pitchin/status share links above. Visitors can still sign in in place to
@@ -145,6 +153,8 @@ const App = lazyWithReloadOnChunkFailure(() => import('./App'));
 const PublicStaffAttendanceCheckIn = lazyWithReloadOnChunkFailure(() => import('./components/PublicStaffAttendanceCheckIn'));
 const PublicVisitorCheckIn = lazyWithReloadOnChunkFailure(() => import('./components/PublicVisitorCheckIn'));
 const PublicShareFlow = lazyWithReloadOnChunkFailure(() => import('./components/PublicShareFlow'));
+const PublicCameraSharePage = lazyWithReloadOnChunkFailure(() => import('./components/PublicCameraSharePage'));
+const PhoneCameraPublisherPage = lazyWithReloadOnChunkFailure(() => import('./components/PhoneCameraPublisherPage'));
 const PrivatePitchInviteViewer = lazyWithReloadOnChunkFailure(() => import('./components/PrivatePitchInviteViewer'));
 const PublicPortfolioPage = lazyWithReloadOnChunkFailure(() => import('./components/profile/PublicPortfolioPage'));
 const PublicDropshipStorefront = lazyWithReloadOnChunkFailure(() => import('./components/PublicDropshipStorefront'));
@@ -224,6 +234,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <Suspense fallback={<Loading />}>
         {isAttendanceQrPath ? <PublicStaffAttendanceCheckIn />
           : isPublicShopPath ? <PublicShopPage />
+          : phoneCameraPublishPath ? <PhoneCameraPublisherPage publisherToken={phoneCameraPublisherToken} />
+          : cameraShareMatch ? <PublicCameraSharePage shareToken={cameraShareMatch[1]} />
           : isPublicIcanChartPath ? (
             // AuthProvider only (never ThemeProvider): the visitor can continue with Google right on the chart page.
             <AuthProvider>

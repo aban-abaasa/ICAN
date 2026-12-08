@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ThumbsUp, MessageCircle, Share2, Clock, Users, FileText, Zap, AlertCircle, Building2, Loader, Plus, Trash2, Lock, Unlock, X, Send, Copy, Check, Play, Home, BookMarked, Heart, Briefcase, Bell, Search, ShoppingBag, Download, Gem, Eye, Tag } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, Clock, Users, FileText, Zap, AlertCircle, Building2, Loader, Plus, Trash2, Lock, Unlock, X, Send, Copy, Check, Play, Home, BookMarked, Heart, Briefcase, Bell, Search, ShoppingBag, Download, Gem, Eye, Tag, Radio } from 'lucide-react';
 import './pitchin-classic.css';
 import DiamondLoader from './DiamondLoader';
 import PitchVideoRecorder from './PitchVideoRecorder';
@@ -2045,6 +2045,16 @@ const Pitchin = ({ showPitchCreator, onClosePitchCreator, onOpenCreate, openBusi
 
           {/* Right - My Pitches + Profile */}
           <div className="flex items-center gap-2 sm:gap-4 min-w-max">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('ican-open-community-live', { detail: { action: 'broadcast' } }))}
+              title="Go live with the Community"
+              aria-label="Go live with the Community"
+              className="icon-btn-transparent inline-flex items-center gap-1 text-xs font-semibold text-rose-300 transition hover:text-rose-200"
+            >
+              <Radio className="h-4 w-4" />
+              <span className="hidden sm:inline">Go live</span>
+            </button>
             <button
               onClick={() => { setActiveTab('myPitches'); setSelectedCategory('all'); }}
               className={`icon-btn-transparent text-xs sm:text-sm font-semibold whitespace-nowrap tracking-tight transition-colors ${

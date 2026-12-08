@@ -102,6 +102,7 @@ const ChartSpot = ({ height = 160 }) => <div aria-hidden="true" style={{ minHeig
 const DailyTrackingChart = lazyPanel(() => import('./DailyTrackingChart'), { fallback: <ChartSpot height={220} /> });
 const BusinessTrendChart = lazyPanel(() => import('./BusinessTrendChart'), { fallback: <ChartSpot height={220} /> });
 const CmmsActivityWidget = lazyPanel(() => import('./CmmsActivityWidget'), { fallback: <ChartSpot /> });
+const DashboardMediaFeed = lazyPanel(() => import('./DashboardMediaFeed'), { fallback: <ChartSpot /> });
 const IcanPriceChartWidget = lazyPanel(() => import('./IcanPriceChartWidget'), { fallback: <ChartSpot height={460} /> });
 const DropshipDashboardWidget = lazyPanel(() => import('./DropshipDashboardWidget'), { fallback: <ChartSpot height={120} /> });
 // Receipt modal builds PDFs (jsPDF ~400 KB); it only needs to exist once a receipt is opened.
@@ -5760,7 +5761,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
       {showDashboardHeader && (
       <div
         ref={dashboardHeaderRef}
-        className={`${isWebDashboard ? 'icn-masthead fixed top-0 left-0 right-0 z-[70]' : 'sticky top-0 z-40'} border-b ${
+        className={`${isWebDashboard ? 'icn-masthead fixed top-0 left-0 right-0 z-[70]' : 'sticky top-0 z-[45]'} border-b ${
         isWebDashboard
           ? 'bg-gradient-to-r from-slate-950/92 via-slate-900/88 to-slate-950/92 backdrop-blur-xl border-slate-700/60 shadow-[0_10px_30px_rgba(2,6,23,0.45)]'
           : 'bg-gradient-to-b from-slate-950/95 to-purple-950/80 backdrop-blur-md border-purple-500/20'
@@ -5931,17 +5932,27 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
       </div>
       )}
 
-      {/* ====== CMMS / SUPERMARKETA ACTIVITY WIDGET ====== */}
-      <CmmsActivityWidget
-        hasCmmsAccess={hasCmmsAccess}
-        cmmsMemberships={cmmsMemberships}
-        onOpenCmms={(innerTab) => {
-          openFeaturePanel('cmms');
-          if (innerTab) {
-            setCmmsOpenRequest({ tab: innerTab, requestId: `dashboard-widget:${Date.now()}` });
-          }
-        }}
-      />
+      {/* ====== BUSINESS ACTIVITY FIRST, VIDEO FEED BESIDE IT ====== */}
+      <div className="mt-3 grid w-full grid-cols-[minmax(0,1.8fr)_minmax(112px,1fr)] items-stretch gap-2 px-0 md:mx-4 md:w-auto md:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
+        <div className="min-w-0">
+          <CmmsActivityWidget
+            hasCmmsAccess={hasCmmsAccess}
+            cmmsMemberships={cmmsMemberships}
+            sideBySide
+            onOpenCmms={(innerTab) => {
+              openFeaturePanel('cmms');
+              if (innerTab) setCmmsOpenRequest({ tab: innerTab, requestId: `dashboard-widget:${Date.now()}` });
+            }}
+          />
+        </div>
+        <div className="min-w-0">
+          <DashboardMediaFeed
+            sideBySide
+            onOpenPitchin={() => navigateTo('pitchin')}
+            onOpenStatus={() => openStatusViewer()}
+          />
+        </div>
+      </div>
 
       {/* A customer paid a QR bill and an approver has to confirm it: Approve / Reject right here, no hunting for the notification */}
       <PendingQrApprovals

@@ -1,0 +1,958 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Camera, Check, ChevronDown, ChevronUp, Monitor, PlayCircle, ExternalLink, Eye, Globe, LayoutGrid, Mic, MicOff,
+  Plus, Radio, Save, ScrollText, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { getPitchFlowFeed } from '../services/pitchingService';
+import { fetchPublicStatusStories } from '../services/landingStatusService';
+import { createCameraSharePage, listCameraSharePages, revokeCameraSharePage } from '../services/cameraShareService';
+import useCommunityLive from '../hooks/useCommunityLive';
+import { createPhoneCameraPublisherToken, createPhoneCameraPublisherUrl, phoneCameraScopeFromToken } from '../services/phoneCameraService';
+import { QRCodeSVG } from 'qrcode.react';
+
+const CAMERA_STORAGE_KEY = 'ican_dashboard_cameras_v1';
+const MEDIA_ITEM_HEIGHT = 'clamp(220px, 70vw, 430px)';
+
+const readCameraSources = (userId) => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${CAMERA_STORAGE_KEY}:${userId || 'guest'}`);
+    const value = raw ? JSON.parse(raw) : [];
+    return Array.isArray(value) ? value.filter((item) => item?.id && (item?.url || (item?.sourceType === 'phone-live' && item?.liveScope && item?.publisherToken))) : [];
+  } catch (_) {
+    return [];
+  }
+};
+
+const saveCameraSources = (userId, sources) => {
+  try {
+    window.localStorage.setItem(`${CAMERA_STORAGE_KEY}:${userId || 'guest'}`, JSON.stringify(sources));
+  } catch (error) {
+    console.warn('[DashboardMediaFeed] Camera list could not be saved on this device:', error);
+  }
+};
+
+const safeHttpsUrl = (value) => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+  } catch (_) {
+    return false;
+  }
+};
+
+const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMute, onAutoplayBlocked, onPlaybackStarted, onNext, onOpenContent, liveState, liveStageRef }) => {
+  const videoRef = useRef(null);
+  const phoneViewerIdRef = useRef(`phone-camera-viewer-${Math.random().toString(36).slice(2, 12)}`);
+  const attemptedPhoneStreamRef = useRef('');
+  const [mediaError, setMediaError] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [portraitVideo, setPortraitVideo] = useState(false);
+  const [previewTimedOut, setPreviewTimedOut] = useState(false);
+  const isPhoneCamera = entry.type === 'camera' && entry.sourceType === 'phone-live';
+  const phoneLive = useCommunityLive({
+    selfId: phoneViewerIdRef.current,
+    selfName: 'Camera viewer',
+    canBroadcast: false,
+    scope: active && isPhoneCamera && /^camera-phone:[a-f0-9]{64}$/.test(entry.liveScope || '') ? entry.liveScope : '',
+  });
+  useEffect(() => {
+    if (!active || !isPhoneCamera) {
+      if (phoneLive.role === 'watching') phoneLive.stopWatching();
+      attemptedPhoneStreamRef.current = '';
+      return;
+    }
+    if (phoneLive.role !== 'idle') return;
+    const stream = phoneLive.liveStreams[0];
+    if (phoneLive.liveStreams.length === 1 && stream?.streamId && attemptedPhoneStreamRef.current !== stream.streamId) {
+      attemptedPhoneStreamRef.current = stream.streamId;
+      phoneLive.watch(stream.streamId);
+    }
+  }, [active, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.stopWatching, phoneLive.watch]);
+  const effectiveLiveState = isPhoneCamera ? phoneLive : liveState;
+  const liveStream = effectiveLiveState?.role === 'broadcasting' ? effectiveLiveState.localStream : effectiveLiveState?.remoteStream;
+  const displayName = entry.title || (entry.type === 'camera' ? entry.name : 'Community update');
+  const isEmbed = entry.type === 'camera' && entry.playbackMode === 'iframe';
+  const isVideo = ['pitch', 'status-video', 'camera', 'community-live'].includes(entry.type) && !isEmbed;
+  const preserveVideoFrame = entry.type === 'pitch' || entry.type === 'status-video' || portraitVideo;
+  const isLive = entry.type === 'community-live';
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (active) liveStageRef.current = video;
+    else if (liveStageRef.current === video) liveStageRef.current = null;
+    const playVideo = () => {
+      try {
+        const playback = video.play();
+        if (playback?.then) playback.then(() => {
+          if (active && !muted) onPlaybackStarted?.();
+        }).catch((error) => {
+          if (active && !muted && error?.name === 'NotAllowedError') onAutoplayBlocked?.();
+        });
+      } catch (error) {
+        if (active && !muted && error?.name === 'NotAllowedError') onAutoplayBlocked?.();
+      }
+    };
+    if (entry.type === 'community-live') {
+      video.srcObject = liveStream || null;
+      if (active && liveStream) playVideo();
+      else video.pause();
+      return;
+    }
+    if (isPhoneCamera) {
+      video.srcObject = phoneLive.remoteStream || null;
+      if (active && phoneLive.remoteStream) playVideo();
+      else video.pause();
+      return;
+    }
+    if (active) playVideo();
+    else video.pause();
+  }, [active, entry.type, entry.url, muted, isPhoneCamera, phoneLive.remoteStream, liveState?.localStream, liveState?.remoteStream, liveState?.role, liveStageRef, liveStream, onAutoplayBlocked, onPlaybackStarted]);
+
+  useEffect(() => {
+    setMediaError(false);
+    setVideoReady(false);
+    setPortraitVideo(false);
+    setPreviewTimedOut(false);
+  }, [entry.id]);
+
+  const markDecodedFrame = (event) => {
+    const video = event.currentTarget;
+    if (video.videoWidth > 0 && video.videoHeight > 0 && (video.currentTime >= 0.2 || (video.duration > 0 && video.duration < 0.2))) {
+      setVideoReady(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!active || !isVideo || videoReady || mediaError) return undefined;
+    const timer = window.setTimeout(() => setPreviewTimedOut(true), 10000);
+    return () => window.clearTimeout(timer);
+  }, [active, entry.id, isVideo, videoReady, mediaError]);
+
+  useEffect(() => {
+    if (!active || entry.type === 'pitch' || entry.type === 'status-video' || entry.type === 'camera' || entry.type === 'community-live') return undefined;
+    const timer = window.setTimeout(onNext, 8000);
+    return () => window.clearTimeout(timer);
+  }, [active, entry.type, entry.id, onNext]);
+
+  return (
+    <article className="relative h-full w-full snap-start overflow-hidden bg-black text-white">
+      {isEmbed && active && !mediaError ? (
+        <iframe src={entry.url} title={`${displayName} live stream`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0" />
+      ) : isVideo && !mediaError && (!isLive || liveStream) && (!isPhoneCamera || liveStream) ? (
+        <video
+          key={entry.id}
+          ref={(element) => {
+            videoRef.current = element;
+          }}
+          src={isLive || entry.type === 'camera' ? entry.url || undefined : entry.url}
+          poster={entry.poster || undefined}
+          crossOrigin="anonymous"
+          autoPlay={active}
+          muted={isLive && liveState?.role === 'broadcasting' ? true : muted}
+          loop={entry.type === 'camera'}
+          playsInline
+          preload={active ? 'auto' : 'none'}
+          onLoadedMetadata={(event) => {
+            const video = event.currentTarget;
+            setPortraitVideo(video.videoHeight > video.videoWidth);
+          }}
+          onLoadedData={markDecodedFrame}
+          onPlaying={markDecodedFrame}
+          onTimeUpdate={markDecodedFrame}
+          onError={() => setMediaError(true)}
+          onEnded={entry.type === 'pitch' || entry.type === 'status-video' ? onNext : undefined}
+          className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'bg-black object-contain' : 'object-cover'}`}
+          aria-label={displayName}
+        />
+      ) : entry.url && !mediaError && !isEmbed ? (
+        <img
+          src={entry.url}
+          alt={displayName}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setMediaError(true)}
+        />
+      ) : (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-hidden bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-950 px-2 text-center">
+          {mediaError && entry.poster && <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${entry.type === 'pitch' || entry.type === 'status-video' ? 'object-contain' : 'object-cover'}`} />}
+          {mediaError && entry.poster && <div className="absolute inset-0 bg-black/35" />}
+          {isLive ? <Radio className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-rose-400`} /> : entry.type === 'camera' ? <Camera className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-cyan-300`} /> : <PlayCircle className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-violet-300`} />}
+          <p className={`relative z-10 font-semibold ${sideBySide ? 'text-[9px]' : 'text-sm'}`}>{mediaError ? 'Video could not be loaded · showing preview image' : isLive ? 'Connecting to Community Live…' : isPhoneCamera ? (phoneLive.role === 'watching' ? 'Connecting to phone camera…' : 'Phone camera is offline') : displayName}</p>
+          {isPhoneCamera && !mediaError && <p className="relative z-10 max-w-[15rem] text-[10px] text-white/60">Open its pairing QR on the camera phone and tap Start live camera.</p>}
+          {mediaError && entry.type === 'camera' && <a className="relative z-10 inline-flex items-center gap-1 text-[9px] text-cyan-200 underline sm:text-xs" href={entry.url} target="_blank" rel="noreferrer">Open stream <ExternalLink className="h-3 w-3" /></a>}
+          {mediaError && onOpenContent && <button type="button" onClick={onOpenContent} className="relative z-10 rounded-full bg-black/60 px-2 py-1 text-[8px] font-semibold text-white">Open {entry.type === 'pitch' ? 'Pitchin' : 'video options'}</button>}
+        </div>
+      )}
+
+      {isVideo && (!isLive || liveStream) && (!isPhoneCamera || liveStream) && !videoReady && !mediaError && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-slate-950 text-white">
+          {entry.poster ? <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'object-contain' : 'object-cover'}`} /> : <div className="absolute inset-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900" />}
+          <div className="absolute inset-0 bg-black/35" />
+          <div className="relative flex flex-col items-center gap-1.5 px-2 text-center">
+            <PlayCircle className={`${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-white/85`} />
+            <span className={`${sideBySide ? 'text-[8px]' : 'text-xs'} font-semibold text-white/90`}>{previewTimedOut ? 'Video preview is taking longer to load' : isLive ? 'Connecting to live video…' : 'Loading video…'}</span>
+            {previewTimedOut && onOpenContent && <button type="button" onClick={onOpenContent} className="rounded-full bg-black/60 px-2 py-1 text-[8px] font-semibold text-white">Open {entry.type === 'pitch' ? 'Pitchin' : 'video options'}</button>}
+          </div>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/75" />
+      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-2 sm:p-3">
+        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-bold uppercase tracking-wider backdrop-blur-md ${sideBySide ? 'text-[8px]' : 'text-[10px]'} ${isLive ? 'bg-red-600/90 text-white' : entry.type === 'camera' ? 'bg-slate-950/65 text-cyan-100' : 'bg-slate-950/60 text-white'}`}>
+          {isLive ? <><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> Live</> : entry.type === 'camera' ? <><Camera className="h-3 w-3" /> Camera</> : entry.type === 'pitch' ? 'Pitchin' : entry.type === 'empty' ? 'For You' : 'Update'}
+        </span>
+        {isLive && <span className={`inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-1 text-white ${sideBySide ? 'text-[8px]' : 'text-[10px]'}`}><Eye className="h-3 w-3" /> {liveState?.viewerCount || entry.viewerCount || 0}</span>}
+      </div>
+
+      <div className={`absolute inset-x-0 bottom-0 z-20 p-3 sm:p-4 ${sideBySide ? 'pr-10' : ''}`}>
+        <div className="min-w-0">
+          <p className={`line-clamp-2 break-words font-bold leading-snug drop-shadow ${sideBySide ? 'text-[10px]' : 'text-sm sm:text-base'}`}>{displayName}</p>
+          {entry.subtitle && <p className={`mt-0.5 line-clamp-1 text-white/75 drop-shadow ${sideBySide ? 'text-[8px]' : 'text-[11px] sm:text-xs'}`}>{entry.subtitle}</p>}
+          {!sideBySide && (entry.type === 'pitch' || entry.type === 'status-video' || entry.type === 'status-image') && onOpenContent && (
+            <button type="button" onClick={onOpenContent} className="mt-2 flex h-8 items-center gap-1 rounded-full bg-black/55 px-2.5 text-[10px] font-semibold text-white backdrop-blur" aria-label="Choose whether to watch on phone or TV">Watch</button>
+          )}
+        </div>
+      </div>
+
+      <div className="absolute bottom-3 right-2 z-30 flex flex-col gap-1.5 sm:right-3">
+        {(entry.type === 'pitch' || entry.type === 'status-video' || (entry.type === 'camera' && !isPhoneCamera && !isEmbed) || (isLive && liveState?.role === 'watching')) && (
+          <button type="button" onClick={onToggleMute} className={`flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur ${soundBlocked ? 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(252,211,77,.6)]' : ''}`} aria-label={soundBlocked ? 'Autoplay is muted; tap to enable sound' : muted ? 'Turn sound on' : 'Mute'} title={soundBlocked ? 'Tap to enable sound after autoplay was blocked' : muted ? 'Turn sound on' : 'Mute'}>
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        )}
+        {isLive && liveState?.role === 'watching' && (
+          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('ican-open-community-live'))} className="flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur" aria-label="Open live chat"><Radio className="h-4 w-4" /></button>
+        )}
+      </div>
+    </article>
+  );
+};
+
+const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false }) => {
+  const { user } = useAuth();
+  const userId = user?.id || user?.email || 'guest';
+  const feedRef = useRef(null);
+  const activeIndexRef = useRef(0);
+  const recorderRef = useRef(null);
+  const recordedChunksRef = useRef([]);
+  const [pitches, setPitches] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [cameraSources, setCameraSources] = useState(() => readCameraSources(userId));
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [autoplaySoundBlocked, setAutoplaySoundBlocked] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [cameraManagerOpen, setCameraManagerOpen] = useState(false);
+  const [cameraName, setCameraName] = useState('');
+  const [cameraUrl, setCameraUrl] = useState('');
+  const [cameraInputType, setCameraInputType] = useState('network');
+  const [cameraPlaybackMode, setCameraPlaybackMode] = useState('video');
+  const [selectedPhonePairId, setSelectedPhonePairId] = useState('');
+  const [cameraError, setCameraError] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState('');
+  const [liveState, setLiveState] = useState(null);
+  const [liveStreams, setLiveStreams] = useState([]);
+  const connectAfterShareRef = useRef(false);
+  const [shareTitle, setShareTitle] = useState('Camera view');
+  const [shareLayout, setShareLayout] = useState('scroll');
+  const [shareVisibility, setShareVisibility] = useState('password');
+  const [sharePassword, setSharePassword] = useState('');
+  const [shareExpiry, setShareExpiry] = useState('7d');
+  const [shareLinks, setShareLinks] = useState([]);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState('');
+  const [createdShareUrl, setCreatedShareUrl] = useState('');
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
+  const [presentationMessage, setPresentationMessage] = useState('');
+  const [tvPromptOpen, setTvPromptOpen] = useState(false);
+  const [tvPromptMessage, setTvPromptMessage] = useState('');
+  const [tvConnected, setTvConnected] = useState(false);
+  const [tvPresentationUrl, setTvPresentationUrl] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)])
+      .then(([pitchRows, statusRows]) => {
+        if (cancelled) return;
+        setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
+        setStatuses(Array.isArray(statusRows) ? statusRows : []);
+      })
+      .catch((error) => console.warn('[DashboardMediaFeed] Public feed could not load:', error))
+      .finally(() => { if (!cancelled) setLoading(false); });
+    const refresh = window.setInterval(() => {
+      Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)]).then(([pitchRows, statusRows]) => {
+        if (!cancelled) {
+          setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
+          setStatuses(Array.isArray(statusRows) ? statusRows : []);
+        }
+      }).catch(() => {});
+    }, 120000);
+    return () => { cancelled = true; window.clearInterval(refresh); };
+  }, []);
+
+  useEffect(() => {
+    setCameraSources(readCameraSources(userId));
+  }, [userId]);
+
+  useEffect(() => {
+    if (!cameraManagerOpen || !user?.id) return undefined;
+    let cancelled = false;
+    listCameraSharePages().then((result) => {
+      if (!cancelled && result.success) setShareLinks(result.data || []);
+    });
+    return () => { cancelled = true; };
+  }, [cameraManagerOpen, user?.id]);
+
+  useEffect(() => {
+    const onLiveStreams = (event) => setLiveStreams(Array.isArray(event.detail?.liveStreams) ? event.detail.liveStreams : []);
+    const onLiveState = (event) => setLiveState(event.detail || null);
+    window.addEventListener('ican-community-live-streams', onLiveStreams);
+    window.addEventListener('ican-community-live-state', onLiveState);
+    const requestTimer = window.setTimeout(() => window.dispatchEvent(new CustomEvent('ican-request-community-live-state')), 0);
+    return () => {
+      window.clearTimeout(requestTimer);
+      window.removeEventListener('ican-community-live-streams', onLiveStreams);
+      window.removeEventListener('ican-community-live-state', onLiveState);
+    };
+  }, []);
+
+  const entries = useMemo(() => {
+    const result = [];
+    if (liveState?.role === 'broadcasting') {
+      result.push({ id: `community-live:${liveState.streamId || 'mine'}`, type: 'community-live', title: 'You are live to the Community', subtitle: 'Live video is streamed directly; it is not saved on a server.', viewerCount: liveState.viewerCount || 0, streamId: liveState.streamId });
+    }
+    const pitchEntries = pitches.map((pitch) => ({
+      id: `pitch:${pitch.id}`,
+      type: 'pitch',
+      url: pitch.video_url,
+      poster: pitch.thumbnail_url,
+      title: pitch.title || pitch.business_name || 'Pitchin video',
+      subtitle: pitch.business_name || pitch.category || 'Pitchin community',
+      pitchId: pitch.id,
+    }));
+    const statusEntries = statuses.map((status) => ({
+      id: `status:${status.id}`,
+      type: status.media_type === 'video' ? 'status-video' : 'status-image',
+      url: status.media_url,
+      title: status.caption || 'Community update',
+      subtitle: 'IcanEra update',
+      statusId: status.id,
+    }));
+    const liveEntries = liveStreams.flatMap((stream) => {
+      if (liveState?.role === 'broadcasting' && stream.streamId === liveState.streamId) return [];
+      return [{
+        id: `community-live:${stream.streamId}`,
+        type: 'community-live',
+        title: `${stream.broadcasterName || 'Community member'} is live`,
+        subtitle: 'Tap to watch the live stream',
+        viewerCount: stream.viewerCount || 0,
+        streamId: stream.streamId,
+      }];
+    });
+    const cameraEntries = cameraSources.map((camera) => ({
+      id: `camera:${camera.id}`,
+      type: 'camera',
+      url: camera.url,
+      name: camera.name,
+      title: camera.name,
+      sourceType: camera.sourceType || 'network',
+      playbackMode: camera.playbackMode || 'video',
+      liveScope: camera.liveScope,
+      subtitle: camera.sourceType === 'phone-live' ? 'Paired phone camera · no recording' : camera.sourceType === 'internet' ? 'Internet camera · browser viewer link' : 'CCTV / NVR gateway feed · plays only when visible',
+    }));
+    // Mix each source into one For You stream. It makes updates, lives, and
+    // the user's cameras reachable near the top even when there are many pitches.
+    const groups = [pitchEntries, statusEntries, liveEntries, cameraEntries];
+    const rounds = Math.max(...groups.map((group) => group.length), 0);
+    for (let round = 0; round < rounds; round += 1) {
+      groups.forEach((group) => { if (group[round]) result.push(group[round]); });
+    }
+    if (result.length === 0) result.push({ id: 'empty', type: 'empty', title: loading ? 'Loading the community feed…' : 'Your video feed is ready', subtitle: 'Pitchin videos, updates, community lives, and your cameras appear here.' });
+    return result;
+  }, [cameraSources, liveState, liveStreams, loading, pitches, statuses]);
+
+  useEffect(() => {
+    activeIndexRef.current = Math.min(activeIndex, Math.max(0, entries.length - 1));
+  }, [activeIndex, entries.length]);
+
+  useEffect(() => {
+    if (liveState?.role !== 'broadcasting') return;
+    setActiveIndex(0);
+    if (feedRef.current) feedRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [liveState?.role]);
+
+  const activeEntry = entries[activeIndex] || entries[0];
+  useEffect(() => {
+    if (activeEntry?.type === 'community-live' && activeEntry.streamId) {
+      window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
+        detail: { action: 'watch', streamId: activeEntry.streamId },
+      }));
+    } else if (liveState?.role === 'watching') {
+      window.dispatchEvent(new CustomEvent('ican-close-community-live-inline'));
+    }
+  }, [activeEntry?.id, activeEntry?.streamId, activeEntry?.type, liveState?.role]);
+
+  const onScrollFeed = useCallback(() => {
+    const node = feedRef.current;
+    if (!node) return;
+    const nextIndex = Math.max(0, Math.min(entries.length - 1, Math.round(node.scrollTop / node.clientHeight)));
+    if (nextIndex !== activeIndexRef.current) {
+      activeIndexRef.current = nextIndex;
+      setActiveIndex(nextIndex);
+    }
+  }, [entries]);
+
+  const moveTo = useCallback((index) => {
+    const node = feedRef.current;
+    const nextIndex = ((index % entries.length) + entries.length) % entries.length;
+    if (node) node.scrollTo({ top: nextIndex * node.clientHeight, behavior: 'smooth' });
+    setActiveIndex(nextIndex);
+  }, [entries.length]);
+
+  const activeVideoRef = useRef(null);
+  const markAutoplaySoundBlocked = useCallback(() => {
+    setMuted(true);
+    setAutoplaySoundBlocked(true);
+  }, []);
+  const markAutoplaySoundStarted = useCallback(() => setAutoplaySoundBlocked(false), []);
+  const toggleFeedSound = useCallback(() => {
+    const nextMuted = !muted;
+    const activeVideo = activeVideoRef.current;
+    setMuted(nextMuted);
+    if (activeVideo) {
+      activeVideo.muted = nextMuted;
+      if (!nextMuted) {
+        try {
+          const playback = activeVideo.play();
+          playback?.catch?.((error) => {
+            if (error?.name === 'NotAllowedError') markAutoplaySoundBlocked();
+          });
+        } catch (error) {
+          if (error?.name === 'NotAllowedError') markAutoplaySoundBlocked();
+        }
+      }
+    }
+    if (!nextMuted) setAutoplaySoundBlocked(false);
+  }, [muted, markAutoplaySoundBlocked]);
+
+  const addCamera = async (event) => {
+    event.preventDefault();
+    setCameraError('');
+    if (!cameraName.trim()) return setCameraError('Enter a name for this camera.');
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (cameraInputType === 'phone') {
+      try {
+        const publisherToken = createPhoneCameraPublisherToken();
+        const liveScope = await phoneCameraScopeFromToken(publisherToken);
+        const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: 'phone-live', publisherToken, liveScope }];
+        setCameraSources(next);
+        saveCameraSources(userId, next);
+        setSelectedPhonePairId(id);
+        setCameraName('');
+        return;
+      } catch (error) {
+        setCameraError(error?.message || 'Could not create a secure phone camera pairing.');
+        return;
+      }
+    }
+    if (!safeHttpsUrl(cameraUrl.trim())) return setCameraError('Enter the HTTPS browser-viewer URL from your CCTV/NVR gateway. RTSP/ONVIF admin URLs cannot play directly in a browser.');
+    const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: cameraInputType === 'internet' ? 'internet' : 'network', playbackMode: cameraPlaybackMode, url: cameraUrl.trim() }];
+    setCameraSources(next);
+    saveCameraSources(userId, next);
+    setCameraName('');
+    setCameraUrl('');
+    setCameraManagerOpen(false);
+  };
+
+  const removeCamera = (id) => {
+    const next = cameraSources.filter((camera) => camera.id !== id);
+    setCameraSources(next);
+    saveCameraSources(userId, next);
+    if (selectedPhonePairId === id) setSelectedPhonePairId('');
+  };
+
+  const replacePhonePublisherPairing = async (camera) => {
+    try {
+      const publisherToken = createPhoneCameraPublisherToken();
+      const liveScope = await phoneCameraScopeFromToken(publisherToken);
+      const next = cameraSources.map((source) => source.id === camera.id ? { ...source, publisherToken, liveScope } : source);
+      setCameraSources(next);
+      saveCameraSources(userId, next);
+      setSelectedPhonePairId(camera.id);
+    } catch (error) {
+      setCameraError(error?.message || 'Could not create a replacement phone pairing.');
+    }
+  };
+
+  const shareExpiryTimestamp = () => {
+    if (shareExpiry === 'never') return null;
+    const durations = { '1h': 60 * 60 * 1000, '24h': 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000, '30d': 30 * 24 * 60 * 60 * 1000 };
+    return new Date(Date.now() + (durations[shareExpiry] || durations['7d'])).toISOString();
+  };
+
+  const createShareLink = async (event) => {
+    event.preventDefault();
+    setShareError('');
+    setCreatedShareUrl('');
+    if (!user?.id) return setShareError('Sign in to create a camera share link.');
+    if (cameraSources.length === 0) return setShareError('Add at least one camera before sharing a layout.');
+    if (shareVisibility === 'password' && sharePassword.length < 8) return setShareError('Use a password with at least 8 characters.');
+    setShareBusy(true);
+    const result = await createCameraSharePage({
+      title: shareTitle.trim() || 'Camera view',
+      layout: shareLayout,
+      visibility: shareVisibility,
+      password: shareVisibility === 'password' ? sharePassword : null,
+      expiresAt: shareExpiryTimestamp(),
+      cameraSources: cameraSources.map((camera) => ({
+        id: camera.id,
+        name: camera.name,
+        source_type: camera.sourceType === 'phone-live' ? 'phone-live' : 'network',
+        ...(camera.url ? { url: camera.url } : {}),
+        ...(camera.sourceType === 'phone-live' && camera.liveScope ? { live_scope: camera.liveScope } : {}),
+        ...(camera.sourceType !== 'phone-live' ? { playback_mode: camera.playbackMode === 'iframe' ? 'iframe' : 'video' } : {}),
+      })),
+    });
+    setShareBusy(false);
+    if (!result.success || !result.data?.share_token) {
+      setShareError(result.error || 'Could not create the camera share link.');
+      return;
+    }
+    const url = `${window.location.origin}/camera-share/${result.data.share_token}`;
+    setCreatedShareUrl(url);
+    setSharePassword('');
+    const refreshed = await listCameraSharePages();
+    if (refreshed.success) setShareLinks(refreshed.data || []);
+    if (connectAfterShareRef.current) {
+      connectAfterShareRef.current = false;
+      setTvPromptOpen(false);
+      setPresentationMessage('Camera page ready. Tap Watch on TV to connect its own screen; you can keep using this phone.');
+    }
+  };
+
+  const copyShareLink = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedShareUrl(true);
+      window.setTimeout(() => setCopiedShareUrl(false), 1800);
+    } catch (_) {
+      setCreatedShareUrl(url);
+      setShareError('Copy was blocked by the browser. Select the link below and copy it.');
+    }
+  };
+
+  const presentShareLink = async (url) => {
+    setPresentationMessage('');
+    try {
+      if (typeof window.PresentationRequest === 'function') {
+        const request = new window.PresentationRequest([url]);
+        await request.start();
+        setPresentationMessage('The camera view is open on the TV. Use its remote to browse the feeds while you keep using this phone.');
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: shareTitle.trim() || 'IcanEra camera view', url });
+        setPresentationMessage('Share the link to your TV, or open it in the TV browser. Your dashboard stays open here.');
+        return;
+      }
+      setPresentationMessage('TV casting is not available in this browser. Copy the link and open it in the TV browser, or use your device’s Cast/AirPlay menu.');
+    } catch (error) {
+      if (error?.name !== 'AbortError') setPresentationMessage(error?.message || 'Could not start the TV connection. Copy the link and open it on the TV instead.');
+    }
+  };
+
+  const openTvPrompt = () => {
+    let path = '';
+    if (activeEntry?.type === 'pitch' && activeEntry.pitchId) path = `/pitchin/${encodeURIComponent(activeEntry.pitchId)}`;
+    else if ((activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') && activeEntry.statusId) path = `/status/${encodeURIComponent(activeEntry.statusId)}`;
+    else if (activeEntry?.type === 'community-live') {
+      const streamParam = activeEntry.streamId ? `&stream=${encodeURIComponent(activeEntry.streamId)}` : '';
+      path = `/?join=community-live${streamParam}`;
+    }
+    setTvPresentationUrl(path ? new URL(path, window.location.origin).toString() : '');
+    setTvPromptMessage('');
+    setTvConnected(false);
+    setTvPromptOpen(true);
+  };
+
+  const connectActiveToTv = async () => {
+    if (activeEntry?.type === 'camera') {
+      setTvPromptMessage('Create a camera view link first so you can choose its password and expiry. The TV will open that shared page, and this phone stays free.');
+      connectAfterShareRef.current = true;
+      setCameraManagerOpen(true);
+      return;
+    }
+    if (!tvPresentationUrl) {
+      setTvPromptMessage('Choose a video, update, or live stream first.');
+      return;
+    }
+    try {
+      if (typeof window.PresentationRequest === 'function') {
+        const request = new window.PresentationRequest([tvPresentationUrl]);
+        const connection = await request.start();
+        if (connection) connection.onstatechange = () => {
+          if (connection.state === 'closed') setTvConnected(false);
+        };
+        setTvConnected(true);
+        setTvPromptMessage('Connected. The TV has its own view; use the TV remote there while you continue using IcanEra on this phone.');
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: 'Watch on TV', text: 'Open this IcanEra video on your TV', url: tvPresentationUrl });
+        setTvPromptMessage('Choose your TV or cast target from the share menu. You can keep using this phone after playback starts.');
+        return;
+      }
+      setTvPromptMessage('This browser cannot start a TV session directly. Copy the viewing link and open it on the TV, or use your device’s Cast/AirPlay menu.');
+    } catch (error) {
+      if (error?.name !== 'AbortError') setTvPromptMessage(error?.message || 'Could not start the TV connection. Copy the viewing link and open it on the TV instead.');
+    }
+  };
+
+  const copyTvPresentationLink = async () => {
+    if (!tvPresentationUrl) return;
+    try {
+      await navigator.clipboard.writeText(tvPresentationUrl);
+      setTvPromptMessage('Viewing link copied. Open it on the TV; the phone can continue on other pages.');
+    } catch (_) {
+      setTvPromptMessage('Copy was blocked by the browser. You can select and copy this viewing link.');
+    }
+  };
+
+  const openActiveOnPhone = () => {
+    setTvPromptOpen(false);
+    if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
+    else onOpenPitchin?.();
+  };
+
+  const revokeShareLink = async (id) => {
+    const result = await revokeCameraSharePage(id);
+    if (!result.success) {
+      setShareError(result.error || 'Could not revoke this link.');
+      return;
+    }
+    setShareLinks((items) => items.map((item) => item.id === id ? { ...item, revoked_at: new Date().toISOString() } : item));
+  };
+
+  const toggleRecording = () => {
+    setRecordingError('');
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    const video = activeVideoRef.current;
+    const captureStream = video?.captureStream || video?.webkitCaptureStream || video?.mozCaptureStream;
+    if (!video || !window.MediaRecorder || !captureStream) {
+      setRecordingError('This browser cannot record the active stream. You can still open the camera directly.');
+      return;
+    }
+    try {
+      const stream = captureStream.call(video);
+      const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((type) => MediaRecorder.isTypeSupported(type));
+      const extension = mimeType?.includes('mp4') ? 'mp4' : 'webm';
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data?.size) recordedChunksRef.current.push(event.data); };
+      recorder.onerror = () => { setRecording(false); setRecordingError('The browser could not record this stream. Check that the camera allows cross-origin media playback.'); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || mimeType || 'video/webm' });
+        recordedChunksRef.current = [];
+        if (!blob.size) return;
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = `${(activeEntry?.name || activeEntry?.title || 'icanera-live').replace(/[^a-z0-9_-]+/gi, '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch (error) {
+      setRecordingError(error?.message || 'The stream could not be recorded in this browser.');
+    }
+  };
+
+  useEffect(() => () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  }, []);
+
+  const openCommunityLive = () => {
+    window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
+      detail: { action: 'broadcast', streamId: null },
+    }));
+  };
+
+  const closeCameraManager = () => {
+    setCameraManagerOpen(false);
+    connectAfterShareRef.current = false;
+  };
+
+  return (
+    <section
+      className={sideBySide ? 'dash-card dash-card-blue relative z-[41] isolate h-full mx-0 mt-0 overflow-hidden' : 'dash-card dash-card-blue relative z-[41] isolate mx-0 mt-2 overflow-hidden sm:mx-4 sm:mt-3'}
+      aria-label="Community video feed"
+      style={{ padding: 0 }}
+    >
+      <div className={`flex items-center justify-between gap-1 ${sideBySide ? 'px-1.5 py-2' : 'px-2 py-2 sm:px-4'}`}>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <PlayCircle className={`${sideBySide ? 'hidden min-[440px]:block' : 'block'} h-4 w-4 flex-shrink-0 text-pink-400`} />
+          <h2 className={`min-w-0 flex-1 truncate font-bold uppercase tracking-wider ${sideBySide ? 'text-[9px] sm:text-[10px]' : 'text-[10px] sm:text-[11px]'}`} style={{ color: 'var(--color-textSecondary)' }}>
+            Pitchin{sideBySide && <span className="hidden min-[440px]:inline"> · For You</span>}{!sideBySide && ' · For You'}
+          </h2>
+          <span className={`${sideBySide ? 'hidden min-[440px]:inline-flex' : 'inline-flex'} h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-400`} title="Autoplay feed" />
+        </div>
+        <div className="flex flex-shrink-0 items-center gap-0.5">
+          <button type="button" onClick={openTvPrompt} className={`flex items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Choose phone or TV" aria-label="Choose where to watch"><Monitor className="h-4 w-4" /></button>
+          <button type="button" onClick={() => { connectAfterShareRef.current = false; setCameraManagerOpen(true); }} className={`items-center justify-center gap-1 rounded-full text-[10px] font-semibold text-cyan-200 hover:bg-white/10 ${sideBySide ? 'flex h-7 w-7 px-0 min-[420px]:h-auto min-[420px]:w-auto min-[420px]:px-2 min-[420px]:py-1' : 'inline-flex px-2 py-1'}`} aria-label="Manage cameras">
+            <Camera className="h-3.5 w-3.5" /> <span className={sideBySide ? 'hidden min-[420px]:inline' : 'hidden min-[360px]:inline'}>Cameras</span>{cameraSources.length > 0 && <span className={`${sideBySide ? 'hidden min-[420px]:inline' : 'inline'} tabular-nums`}>{cameraSources.length}</span>}
+          </button>
+          {user?.id && liveState?.role !== 'broadcasting' && !sideBySide && <button type="button" onClick={openCommunityLive} className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/25" aria-label="Go live to Community"><Radio className="h-3.5 w-3.5" /> <span className="hidden min-[420px]:inline">Go live</span></button>}
+        </div>
+      </div>
+
+      <div className="relative">
+        <div
+          ref={feedRef}
+          onScroll={onScrollFeed}
+          className="w-full snap-y snap-mandatory overflow-y-auto overscroll-contain scroll-smooth"
+          style={{ height: sideBySide ? 'clamp(190px, 58vw, 360px)' : MEDIA_ITEM_HEIGHT, touchAction: 'pan-y', scrollbarWidth: 'none' }}
+          aria-label="Swipe up or down to browse videos, updates, live streams, and cameras"
+        >
+          {entries.map((entry, index) => (
+            <div key={entry.id} className="relative h-full w-full snap-start">
+              <FeedEntry
+                entry={entry}
+                active={index === activeIndex}
+                muted={muted}
+                soundBlocked={index === activeIndex && autoplaySoundBlocked}
+                sideBySide={sideBySide}
+                onToggleMute={toggleFeedSound}
+                onAutoplayBlocked={markAutoplaySoundBlocked}
+                onPlaybackStarted={markAutoplaySoundStarted}
+                onNext={() => moveTo(index + 1)}
+                onOpenContent={openTvPrompt}
+                liveState={liveState}
+                liveStageRef={activeVideoRef}
+              />
+              {(entry.type === 'community-live' || (entry.type === 'camera' && entry.playbackMode !== 'iframe')) && index === activeIndex && (
+                <div className="absolute right-2 top-12 z-10 flex items-center gap-1">
+                  <button type="button" onClick={toggleRecording} className={`flex h-8 items-center gap-1 rounded-full px-2 text-[10px] font-bold backdrop-blur ${recording ? 'bg-red-600 text-white' : 'bg-black/60 text-white'}`} title={recording ? 'Stop and download recording to this device' : 'Record to this device'}>
+                    {recording ? <><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> Stop &amp; save</> : <><Save className="h-3 w-3" /> Save clip</>}
+                  </button>
+                  {entry.type === 'community-live' && liveState?.role === 'broadcasting' && <>
+                  <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('ican-community-live-control-inline', { detail: { action: 'mic' } }))} className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white" aria-label={liveState.micOn ? 'Mute microphone' : 'Unmute microphone'}>{liveState.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}</button>
+                  <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('ican-community-live-control-inline', { detail: { action: 'camera' } }))} className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white" aria-label={liveState.camOn ? 'Turn camera off' : 'Turn camera on'}>{liveState.camOn ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}</button>
+                  <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('ican-stop-community-live-inline'))} className="rounded-full bg-red-600/90 px-2.5 py-1.5 text-[10px] font-bold text-white">End live</button>
+                  </>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {entries.length > 1 && (
+          <div className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1">
+            <button type="button" onClick={() => moveTo(activeIndex - 1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white" aria-label="Previous feed item"><ChevronUp className="h-4 w-4" /></button>
+            <span className="rounded-full bg-black/55 px-1.5 py-0.5 text-center text-[9px] font-semibold tabular-nums text-white">{activeIndex + 1}/{entries.length}</span>
+            <button type="button" onClick={() => moveTo(activeIndex + 1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white" aria-label="Next feed item"><ChevronDown className="h-4 w-4" /></button>
+          </div>
+        )}
+      </div>
+
+      {recordingError && <p className="px-3 py-1.5 text-[10px] text-amber-200">{recordingError}</p>}
+
+      {cameraManagerOpen && createPortal((
+        <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/65 p-2 backdrop-blur-sm sm:items-center" onClick={closeCameraManager}>
+          <div role="dialog" aria-modal="true" aria-label="Manage camera feeds" className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold"><Camera className="h-4 w-4 text-cyan-300" /> Your camera feeds</h3>
+                <p className="mt-1 text-xs text-slate-400">Add cameras manually. Names and viewer settings stay in this browser on this device.</p>
+              </div>
+              <button type="button" onClick={closeCameraManager} className="rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Close camera manager"><X className="h-4 w-4" /></button>
+            </div>
+
+            <form onSubmit={addCamera} className="space-y-3 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button type="button" onClick={() => { setCameraInputType('network'); setCameraError(''); }} className={`flex min-h-10 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-semibold ${cameraInputType === 'network' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><Camera className="h-3.5 w-3.5" /> CCTV / NVR</button>
+                <button type="button" onClick={() => { setCameraInputType('internet'); setCameraError(''); }} className={`flex min-h-10 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-semibold ${cameraInputType === 'internet' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><Globe className="h-3.5 w-3.5" /> Online IP cam</button>
+                <button type="button" onClick={() => { setCameraInputType('phone'); setCameraError(''); }} className={`flex min-h-10 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-semibold ${cameraInputType === 'phone' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><Smartphone className="h-3.5 w-3.5" /> Phone</button>
+              </div>
+              <label className="block text-[11px] font-semibold text-slate-300" htmlFor="ican-camera-name">Camera name</label>
+              <input id="ican-camera-name" value={cameraName} onChange={(event) => setCameraName(event.target.value)} placeholder="Front gate, shop floor…" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
+              {cameraInputType !== 'phone' ? <>
+                <label className="block pt-1 text-[11px] font-semibold text-slate-300" htmlFor="ican-camera-url">{cameraInputType === 'internet' ? 'HTTPS stream or browser-viewer link from the camera provider' : 'HTTPS viewer URL from your NVR or edge gateway'}</label>
+                <input id="ican-camera-url" inputMode="url" autoCapitalize="none" autoCorrect="off" value={cameraUrl} onChange={(event) => setCameraUrl(event.target.value)} placeholder={cameraInputType === 'internet' ? 'https://camera-provider.example/view/front-door' : 'https://gateway.example/cameras/front-gate'} className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
+                <label className="block pt-1 text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-playback">Browser playback format</label>
+                <select id="ican-camera-playback" value={cameraPlaybackMode} onChange={(event) => setCameraPlaybackMode(event.target.value)} className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400/60">
+                  <option value="video">HTTPS video / native HLS stream</option>
+                  <option value="iframe">WebRTC browser viewer page</option>
+                </select>
+                {cameraInputType === 'network' ? <div className="rounded-lg border border-cyan-400/10 bg-cyan-400/[0.04] p-2.5 text-[10px] leading-relaxed text-slate-400">
+                  <p className="font-semibold text-cyan-100">Installed CCTV / ONVIF setup</p>
+                  <p className="mt-1">Connect each camera to your NVR or an always-on edge gateway on the camera network. For ONVIF Profile T/S or RTSP cameras, the gateway reads the camera locally and serves a secure HTTPS WebRTC viewer page or HLS stream here. Add the browser viewer URL above. <a className="text-cyan-200 underline" href="https://mediamtx.org/docs/publish/rtsp-cameras-and-servers" target="_blank" rel="noreferrer">RTSP gateway guide</a> · <a className="text-cyan-200 underline" href="https://mediamtx.org/docs/read/web-browsers" target="_blank" rel="noreferrer">Browser playback guide</a>.</p>
+                  <p className="mt-1 text-amber-100/80">Do not paste camera admin credentials here or expose camera ports to the internet. Use a viewer-only gateway endpoint with its access controls enabled. IcanEra does not discover cameras or run the gateway yet; this is the manual viewer connection.</p>
+                </div> : <div className="rounded-lg border border-cyan-400/10 bg-cyan-400/[0.04] p-2.5 text-[10px] leading-relaxed text-slate-400">
+                  <p className="font-semibold text-cyan-100">Standalone internet camera setup</p>
+                  <p className="mt-1">If the camera provider gives you an HTTPS MP4/HLS stream or a browser WebRTC viewer page, paste that viewer link here. Choose “HTTPS video” for a direct media URL or “WebRTC browser viewer page” when the link opens a camera player. Direct HLS playback depends on browser support; the provider’s browser viewer page is usually more compatible.</p>
+                  <p className="mt-1 text-amber-100/80">Some brands only work inside their own app or require a private account session/API. Those links may block embedding or playback here; use the vendor’s authorized sharing/player feature or a supported gateway. Never paste your camera account password or secret login token. Anyone who can open a shared camera page can access its viewer URL.</p>
+                </div>}
+              </> : (
+                <div className="rounded-lg border border-violet-300/15 bg-violet-300/[0.05] p-2.5 text-[10px] leading-relaxed text-slate-400">
+                  <p className="font-semibold text-violet-100">Use another phone as a temporary camera</p>
+                  <p className="mt-1">Add this camera, then scan its pairing QR with the phone you want to use. The phone opens a publisher page and must be tapped to start.</p>
+                  <p className="mt-1 text-amber-100/80">This browser stream is a convenience monitor, not a security-grade publisher authorization system. Phone browsers can pause when locked or backgrounded. For access-controlled, continuous monitoring, use a powered network camera and secured NVR/edge gateway.</p>
+                </div>
+              )}
+              {cameraError && <p className="text-xs text-rose-300">{cameraError}</p>}
+              <button type="submit" className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-bold text-white transition hover:bg-cyan-500"><Plus className="h-4 w-4" /> {cameraInputType === 'phone' ? 'Create phone pairing QR' : cameraInputType === 'internet' ? 'Add online camera' : 'Add network camera'}</button>
+            </form>
+
+            <div className="mt-4 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400"><span>Saved on this device</span><span>{cameraSources.length} camera{cameraSources.length === 1 ? '' : 's'}</span></div>
+              {cameraSources.length === 0 ? <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-slate-500">No cameras added yet.</p> : cameraSources.map((camera) => {
+                const isPhone = camera.sourceType === 'phone-live';
+                const publisherUrl = isPhone ? createPhoneCameraPublisherUrl(camera.publisherToken) : '';
+                return <div key={camera.id} className="rounded-lg border border-white/10 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    {isPhone ? <Smartphone className="h-4 w-4 flex-shrink-0 text-violet-300" /> : <Camera className="h-4 w-4 flex-shrink-0 text-cyan-300" />}
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{camera.name}</p><p className="truncate text-[10px] text-slate-500">{isPhone ? 'Phone publisher · pairing key stored on this device' : `${camera.sourceType === 'internet' ? 'Online camera' : 'NVR / gateway'} · ${camera.url}`}</p></div>
+                    {isPhone && <button type="button" onClick={() => setSelectedPhonePairId(selectedPhonePairId === camera.id ? '' : camera.id)} className="rounded-md px-2 py-1.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-400/10">{selectedPhonePairId === camera.id ? 'Hide QR' : 'Pair phone'}</button>}
+                    <button type="button" onClick={() => removeCamera(camera.id)} className="rounded-md p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300" aria-label={`Remove ${camera.name}`}><Trash2 className="h-4 w-4" /></button>
+                  </div>
+                  {isPhone && selectedPhonePairId === camera.id && <div className="mt-3 flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-black/25 p-3 text-center">
+                    <QRCodeSVG value={publisherUrl} size={156} level="M" bgColor="#ffffff" fgColor="#080b14" />
+                    <p className="text-xs font-semibold text-white">Scan with the camera phone</p>
+                    <p className="max-w-xs text-[10px] leading-relaxed text-slate-500">Anyone with this QR can open the publisher page and start {camera.name}. Keep it private. The publisher key is not included in viewer-share links.</p>
+                    <button type="button" onClick={() => replacePhonePublisherPairing(camera)} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-amber-100 hover:bg-white/5">Create replacement QR</button>
+                    <p className="max-w-xs text-[9px] leading-relaxed text-amber-100/70">This does not disable an older QR or revoke old viewer links. Revoke previous share pages below, then create a new share page for this pairing.</p>
+                  </div>}
+                </div>;
+              })}
+            </div>
+            <section className="mt-5 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-3 sm:p-4">
+              <div className="mb-3 flex items-start gap-2">
+                <Share2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-cyan-300" />
+                <div>
+                  <h4 className="text-sm font-bold text-white">Share this camera view</h4>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or password-protected page in grid or swipe layout. Phone publisher keys are never shared; authorized viewers receive the live stream address. No video is recorded by IcanEra. For strict publish/view separation, connect a secured network-camera gateway.</p>
+                </div>
+              </div>
+              <form onSubmit={createShareLink} className="space-y-3">
+                <label className="block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-title">Page name</label>
+                <input id="ican-camera-share-title" value={shareTitle} onChange={(event) => setShareTitle(event.target.value)} maxLength={120} placeholder="Warehouse cameras" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Viewer layout</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setShareLayout('scroll')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'scroll' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><ScrollText className="h-3.5 w-3.5" /> Swipe feed</button>
+                    <button type="button" onClick={() => setShareLayout('grid')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'grid' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><LayoutGrid className="h-3.5 w-3.5" /> Camera grid</button>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Who can open this link?</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setShareVisibility('password')} className={`min-h-10 rounded-lg border px-2 text-[11px] font-semibold ${shareVisibility === 'password' ? 'border-amber-300/40 bg-amber-300/10 text-amber-100' : 'border-white/10 text-slate-400'}`}>Password protected</button>
+                    <button type="button" onClick={() => setShareVisibility('public')} className={`min-h-10 rounded-lg border px-2 text-[11px] font-semibold ${shareVisibility === 'public' ? 'border-emerald-300/40 bg-emerald-300/10 text-emerald-100' : 'border-white/10 text-slate-400'}`}>Anyone with link</button>
+                  </div>
+                </div>
+                {shareVisibility === 'password' && (
+                  <div>
+                    <label className="mb-1.5 block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-password">Viewer password</label>
+                    <input id="ican-camera-share-password" type="password" autoComplete="new-password" value={sharePassword} onChange={(event) => setSharePassword(event.target.value)} minLength={8} maxLength={128} placeholder="At least 8 characters" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-1.5 block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-expiry">Link expires</label>
+                  <select id="ican-camera-share-expiry" value={shareExpiry} onChange={(event) => setShareExpiry(event.target.value)} className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60">
+                    <option value="1h">In 1 hour</option>
+                    <option value="24h">In 24 hours</option>
+                    <option value="7d">In 7 days</option>
+                    <option value="30d">In 30 days</option>
+                    <option value="never">Never</option>
+                  </select>
+                </div>
+
+                {shareError && <p role="alert" className="text-xs text-rose-300">{shareError}</p>}
+                <button type="submit" disabled={shareBusy || !user?.id || cameraSources.length === 0} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-bold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"><Share2 className="h-4 w-4" /> {shareBusy ? 'Creating secure link…' : 'Create share link'}</button>
+                {!user?.id && <p className="text-center text-[10px] text-amber-200">Sign in to publish a camera page.</p>}
+              </form>
+
+              {createdShareUrl && (
+                <div className="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] p-2.5">
+                  <p className="mb-1.5 text-[10px] font-semibold text-emerald-200">Camera page link ready</p>
+                  <input readOnly value={createdShareUrl} onFocus={(event) => event.target.select()} className="w-full rounded-md border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-white outline-none" aria-label="Camera share link" />
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => copyShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white hover:bg-white/15">{copiedShareUrl ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}{copiedShareUrl ? 'Copied' : 'Copy link'}</button>
+                    <button type="button" onClick={() => presentShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-cyan-400/15 px-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20"><Radio className="h-3.5 w-3.5" /> Watch on TV</button>
+                  </div>
+                  {presentationMessage && <p role="status" className="mt-2 text-[10px] leading-relaxed text-slate-300">{presentationMessage}</p>}
+                  {shareVisibility === 'password' && <p className="mt-2 text-[10px] text-amber-200">Give the password to the viewer separately. A password-protected link needs its password on the TV.</p>}
+                </div>
+              )}
+
+              {shareLinks.length > 0 && (
+                <div className="mt-4 space-y-2">
+                  <p className="text-[10px] font-semibold text-slate-300">Your shared camera pages</p>
+                  {shareLinks.map((share) => {
+                    const url = `${window.location.origin}/camera-share/${share.share_token}`;
+                    const expired = share.expires_at && new Date(share.expires_at) <= new Date();
+                    const inactive = Boolean(share.revoked_at || expired);
+                    return (
+                      <div key={share.id} className={`rounded-lg border p-2.5 ${inactive ? 'border-white/5 opacity-55' : 'border-white/10 bg-black/15'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-white">{share.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{share.visibility === 'password' ? 'Password protected' : 'Anyone with link'} · {share.layout === 'grid' ? 'Grid' : 'Swipe'} · {share.view_count || 0} views</p></div>
+                          <span className={`flex-shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${share.revoked_at ? 'bg-slate-700 text-slate-300' : expired ? 'bg-amber-500/10 text-amber-200' : 'bg-emerald-500/10 text-emerald-200'}`}>{share.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'}</span>
+                        </div>
+                        <p className="mt-1 truncate text-[10px] text-slate-500">{share.expires_at ? `Expires ${new Date(share.expires_at).toLocaleString()}` : 'No expiry'}</p>
+                        <div className="mt-2 flex gap-2">
+                          <button type="button" onClick={() => copyShareLink(url)} className="inline-flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md bg-white/[0.06] px-2 text-[10px] font-semibold text-slate-200 hover:bg-white/10"><Share2 className="h-3 w-3" /> Copy link</button>
+                          {!share.revoked_at && <button type="button" onClick={() => revokeShareLink(share.id)} className="inline-flex min-h-8 items-center justify-center gap-1 rounded-md bg-rose-500/10 px-2 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/20"><Trash2 className="h-3 w-3" /> Revoke</button>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <p className="mt-4 text-[10px] leading-relaxed text-slate-500">Live streams are played in your browser and are not uploaded or retained. “Save clip” creates a recording in browser memory and downloads it to this phone or computer when you stop it. Camera URLs are kept in this browser and in any share page you publish, so avoid putting camera passwords in the URL.</p>
+          </div>
+        </div>
+      ), document.body)}
+      {tvPromptOpen && createPortal((
+        <div className="fixed inset-0 z-[1250] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setTvPromptOpen(false)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="watch-target-title" className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300">Continue watching</p>
+                <h3 id="watch-target-title" className="mt-1 text-lg font-bold">Phone or TV?</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">Connect the current video to a TV, then keep using this phone for IcanEra or other pages.</p>
+              </div>
+              <button type="button" onClick={() => setTvPromptOpen(false)} className="rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Close watch options"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button type="button" onClick={connectActiveToTv} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-cyan-500 px-3 text-sm font-bold text-slate-950 hover:bg-cyan-400"><Monitor className="h-4 w-4" /> Connect to TV</button>
+              <button type="button" onClick={openActiveOnPhone} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-sm font-semibold text-white hover:bg-white/10"><PlayCircle className="h-4 w-4" /> {activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image' ? 'Open Updates' : 'Open Pitchin'}</button>
+            </div>
+            {tvPresentationUrl && <button type="button" onClick={copyTvPresentationLink} className="mt-2 min-h-10 w-full rounded-lg bg-white/[0.05] px-3 text-xs font-semibold text-slate-200 hover:bg-white/10">Copy TV viewing link</button>}
+            {tvPromptMessage && <p role="status" className="mt-3 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.05] p-2.5 text-xs leading-relaxed text-cyan-100">{tvPromptMessage}</p>}
+            {tvConnected && <p className="mt-2 text-[10px] text-emerald-300">TV session connected · use the TV remote to browse its page.</p>}
+            {activeEntry?.type === 'camera' && <p className="mt-3 text-[10px] leading-relaxed text-slate-500">Camera feeds open on TV through your shared camera page, with the password and expiry you choose.</p>}
+          </section>
+        </div>
+      ), document.body)}
+    </section>
+  );
+};
+
+export default DashboardMediaFeed;

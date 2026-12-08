@@ -652,6 +652,8 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     scope: 'community',
   });
   const showCommunityLiveStage = communityLive.role === 'broadcasting' || communityLive.role === 'watching';
+  const [inlineCommunityLive, setInlineCommunityLive] = useState(false);
+  const [inlineJoinRequest, setInlineJoinRequest] = useState(null);
 
   // CMMS/Trust "call all members" doesn't use this broadcast hook at all —
   // it opens the full-mesh LiveBoardroom instead (see callCmmsContact/
@@ -674,14 +676,129 @@ const ChatWidget = ({ hasBottomNav = false }) => {
   // rendered outside the transformed widget panel entirely.)
   const wasFullScreenBeforeLiveRef = useRef(false);
   useEffect(() => {
-    if (showCommunityLiveStage) {
+    if (showCommunityLiveStage && !inlineCommunityLive) {
       wasFullScreenBeforeLiveRef.current = fullScreen;
       if (!fullScreen) setFullScreen(true);
     } else if (!wasFullScreenBeforeLiveRef.current) {
       setFullScreen(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCommunityLiveStage]);
+  }, [showCommunityLiveStage, inlineCommunityLive]);
+
+  // The home feed can watch or start Community Live in its own autoplay card.
+  // The same WebRTC hook and chat room are used here; only the video surface
+  // moves into the feed so there is no second broadcast or server recording.
+  useEffect(() => {
+    const onOpenInline = (event) => {
+      setInlineCommunityLive(true);
+      setInlineJoinRequest(event.detail || {});
+    };
+    const onCloseInline = () => {
+      if (communityLive.role === 'watching') {
+        communityLive.stopWatching();
+      }
+      // A broadcaster stays on-air when they swipe away from the live tile.
+      // The feed can be revisited to see the local camera and end the stream.
+    };
+    const onStopInline = () => {
+      if (communityLive.role === 'broadcasting') communityLive.stopLive();
+      else if (communityLive.role === 'watching') communityLive.stopWatching();
+    };
+    const onControlInline = (event) => {
+      if (event.detail?.action === 'mic') communityLive.toggleMic();
+      if (event.detail?.action === 'camera') communityLive.toggleCam();
+    };
+    const onRequestState = () => {
+      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams } }));
+      window.dispatchEvent(new CustomEvent('ican-community-live-state', { detail: {
+        role: communityLive.role,
+        activeStream: communityLive.activeStream,
+        streamId: communityLive.activeStream?.streamId || null,
+        localStream: communityLive.localStream,
+        remoteStream: communityLive.remoteStream,
+        viewerCount: communityLive.viewerCount,
+        micOn: communityLive.micOn,
+        camOn: communityLive.camOn,
+      } }));
+    };
+    window.addEventListener('ican-open-community-live-inline', onOpenInline);
+    window.addEventListener('ican-close-community-live-inline', onCloseInline);
+    window.addEventListener('ican-stop-community-live-inline', onStopInline);
+    window.addEventListener('ican-community-live-control-inline', onControlInline);
+    window.addEventListener('ican-request-community-live-state', onRequestState);
+    return () => {
+      window.removeEventListener('ican-open-community-live-inline', onOpenInline);
+      window.removeEventListener('ican-close-community-live-inline', onCloseInline);
+      window.removeEventListener('ican-stop-community-live-inline', onStopInline);
+      window.removeEventListener('ican-community-live-control-inline', onControlInline);
+      window.removeEventListener('ican-request-community-live-state', onRequestState);
+    };
+  }, [
+    communityLive.role,
+    communityLive.liveStreams,
+    communityLive.activeStream,
+    communityLive.localStream,
+    communityLive.remoteStream,
+    communityLive.viewerCount,
+    communityLive.micOn,
+    communityLive.camOn,
+    communityLive.stopWatching,
+    communityLive.stopLive,
+    communityLive.toggleMic,
+    communityLive.toggleCam,
+  ]);
+
+  useEffect(() => {
+    if (!inlineJoinRequest) return;
+    setChannel('community');
+    if (inlineJoinRequest.action === 'broadcast') {
+      if (communityLive.role === 'watching') {
+        communityLive.stopWatching();
+        return;
+      }
+      if (communityLive.canBroadcast) {
+        communityLive.goLive();
+      } else {
+        setInlineCommunityLive(false);
+        setOpen(true);
+      }
+      setInlineJoinRequest(null);
+    } else if (inlineJoinRequest.action === 'watch' && inlineJoinRequest.streamId) {
+      if (communityLive.role === 'watching' && communityLive.activeStream?.streamId !== inlineJoinRequest.streamId) {
+        communityLive.stopWatching();
+        return;
+      }
+      if (communityLive.role === 'idle') communityLive.watch(inlineJoinRequest.streamId);
+      setInlineJoinRequest(null);
+    } else {
+      setInlineJoinRequest(null);
+    }
+  }, [
+    inlineJoinRequest,
+    communityLive.role,
+    communityLive.activeStream?.streamId,
+    communityLive.canBroadcast,
+    communityLive.goLive,
+    communityLive.stopWatching,
+    communityLive.watch,
+  ]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams } }));
+      window.dispatchEvent(new CustomEvent('ican-community-live-state', { detail: {
+        role: communityLive.role,
+        activeStream: communityLive.activeStream,
+        streamId: communityLive.activeStream?.streamId || null,
+        localStream: communityLive.localStream,
+        remoteStream: communityLive.remoteStream,
+        viewerCount: communityLive.viewerCount,
+        micOn: communityLive.micOn,
+        camOn: communityLive.camOn,
+      } }));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [communityLive.liveStreams, communityLive.role, communityLive.activeStream, communityLive.localStream, communityLive.remoteStream, communityLive.viewerCount, communityLive.micOn, communityLive.camOn]);
 
   // Tapping a "X is live" push notification (or its NOTIFICATION_CLICK
   // message from sw.js when a tab is already open — see MobileView.jsx)
@@ -692,18 +809,32 @@ const ChatWidget = ({ hasBottomNav = false }) => {
   // live-streams list (bottom of the feed) ask them to choose, same as
   // opening the tab organically does below.
   const [pendingCommunityJoin, setPendingCommunityJoin] = useState(false);
+  const [pendingCommunityStreamId, setPendingCommunityStreamId] = useState(null);
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('join') === 'community-live') {
         setPendingCommunityJoin(true);
+        setPendingCommunityStreamId(params.get('stream') || null);
         params.delete('join');
+        params.delete('stream');
         const rest = params.toString();
         window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
       }
     } catch (_) { /* URL not available */ }
 
-    const onOpenCommunityLive = () => setPendingCommunityJoin(true);
+    const onOpenCommunityLive = (event) => {
+      if (event.detail?.action === 'broadcast') {
+        setInlineCommunityLive(false);
+        setOpen(true);
+        setChannel('community');
+        setInlineJoinRequest({ action: 'broadcast', inline: false });
+        return;
+      }
+      setInlineCommunityLive(false);
+      setPendingCommunityStreamId(event.detail?.streamId || null);
+      setPendingCommunityJoin(true);
+    };
     window.addEventListener('ican-open-community-live', onOpenCommunityLive);
     return () => window.removeEventListener('ican-open-community-live', onOpenCommunityLive);
   }, []);
@@ -712,7 +843,20 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     setOpen(true);
     setChannel('community');
     setSelectedThreadId(null);
-    if (communityLive.role !== 'idle') { setPendingCommunityJoin(false); return; }
+    if (communityLive.role !== 'idle') {
+      setPendingCommunityJoin(false);
+      setPendingCommunityStreamId(null);
+      return;
+    }
+    if (pendingCommunityStreamId) {
+      const requestedStream = communityLive.liveStreams.find((stream) => stream.streamId === pendingCommunityStreamId);
+      if (requestedStream) {
+        communityLive.watch(requestedStream.streamId);
+        setPendingCommunityJoin(false);
+        setPendingCommunityStreamId(null);
+      }
+      return;
+    }
     if (communityLive.liveStreams.length === 1) {
       communityLive.watch(communityLive.liveStreams[0].streamId);
       setPendingCommunityJoin(false);
@@ -721,7 +865,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     }
     // else: still 0 — presence may not have synced yet; stay pending and
     // let this re-run once communityLive.liveStreams changes.
-  }, [pendingCommunityJoin, communityLive.liveStreams, communityLive.role]);
+  }, [pendingCommunityJoin, pendingCommunityStreamId, communityLive.liveStreams, communityLive.role]);
 
   // Landing on the Community tab while exactly one person is live should
   // drop the visitor straight into that stream, the same as tapping the "X
@@ -802,6 +946,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
   };
 
   const handleSwitchChannel = (ch) => {
+    if (ch === 'community') setInlineCommunityLive(false);
     setChannel(ch);
     markChannelRead(ch);
   };
@@ -1319,7 +1464,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
 
           {showCallStage && <CallStage call={call} />}
           {!showCallStage && <CallDock call={call} dark={dark} tint={channel === 'trust' ? 'amber' : 'indigo'} />}
-          {showCommunityLiveStage && (
+          {showCommunityLiveStage && !inlineCommunityLive && (
             <CommunityLiveStage
               live={communityLive}
               messages={communityThreads}

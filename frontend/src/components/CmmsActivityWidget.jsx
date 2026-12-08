@@ -348,7 +348,7 @@ const buildCompanySlides = (summary, membership, handleOpenCmms) => {
  * fn_get_supermarketa_dashboard_summary, same shared-DB pattern as the
  * CMMS RPC). Renders nothing until it actually has real data to show.
  */
-const CmmsActivityWidget = ({ hasCmmsAccess, cmmsMemberships, onOpenCmms }) => {
+const CmmsActivityWidget = ({ hasCmmsAccess, cmmsMemberships, onOpenCmms, sideBySide = false }) => {
   const { user } = useAuth();
   const [cmmsSummaries, setCmmsSummaries] = useState({});
   const [smSummary, setSmSummary] = useState(null);
@@ -543,12 +543,12 @@ const CmmsActivityWidget = ({ hasCmmsAccess, cmmsMemberships, onOpenCmms }) => {
     // bg/bgSecondary CSS vars instead of fighting that override, so it
     // stays legible and on-brand in light, dark, and every custom theme.
     <div
-      className="dash-card dash-card-blue mx-4 mt-4"
+      className={`dash-card dash-card-blue ${sideBySide ? 'h-full mx-0 mt-0' : 'mx-0 mt-3 sm:mx-4 sm:mt-4'}`}
       style={urgent
         ? { paddingTop: 0, borderLeftColor: '#f59e0b', borderLeftWidth: '3px' }
         : { paddingTop: 0 }}
     >
-      <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-3 border-b" style={{ borderColor: 'var(--color-border)' }}>
+      <div className={`flex items-center justify-between gap-2 ${sideBySide ? 'px-2 pt-3 pb-2' : 'px-4 pt-3.5 pb-3'} border-b`} style={{ borderColor: 'var(--color-border)' }}>
         <div className="flex items-center gap-2 min-w-0">
           <Activity className="w-4 h-4 flex-shrink-0" style={{ color: '#3b82f6' }} />
           <h3 className="text-[11px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>
@@ -564,9 +564,10 @@ const CmmsActivityWidget = ({ hasCmmsAccess, cmmsMemberships, onOpenCmms }) => {
           {hasCmmsAccess && (
             <button
               onClick={() => handleOpenCmms(currentCompanyId)}
+              aria-label="Open CMMS"
               className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5"
             >
-              Open CMMS <ChevronRight className="w-3.5 h-3.5" />
+              <span className={sideBySide ? 'hidden min-[440px]:inline' : ''}>Open CMMS</span><ChevronRight className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -575,10 +576,10 @@ const CmmsActivityWidget = ({ hasCmmsAccess, cmmsMemberships, onOpenCmms }) => {
       {/* Swipeable slide area -- touch-action: pan-y lets the page still
           scroll vertically while horizontal drags are read as slide swipes. */}
       <div
-        className="relative select-none px-4 py-4"
+        className={`relative select-none ${sideBySide ? 'px-2 py-3' : 'px-4 py-4'}`}
         style={{ touchAction: 'pan-y' }}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
+        onTouchStart={sideBySide ? undefined : handleTouchStart}
+        onTouchEnd={sideBySide ? undefined : handleTouchEnd}
       >
         {slides.length > 1 && (
           <button

@@ -160,8 +160,13 @@ const PublicPitchViewer = ({ pitchId, nextPitch = null, hasPrev = false, onNext,
     if (!pitch || isPlan || flowBlocked) return undefined;
     const onKey = (e) => {
       if (/^(INPUT|TEXTAREA|VIDEO)$/.test(e.target?.tagName || '')) return;
-      if (e.key === 'ArrowDown') onNext?.();
-      else if (e.key === 'ArrowUp' && hasPrev) onPrev?.();
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        onNext?.();
+      } else if (e.key === 'ArrowUp' && hasPrev) {
+        e.preventDefault();
+        onPrev?.();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -466,7 +471,7 @@ const PublicPitchViewer = ({ pitchId, nextPitch = null, hasPrev = false, onNext,
 
   return (
     <div
-      className={plan ? 'pp-root fixed inset-0 w-screen h-screen overflow-y-auto' : 'pitchin-classic fixed inset-0 bg-black w-screen h-screen overflow-hidden'}
+      className={plan ? 'pp-root fixed inset-0 z-[41] isolate w-screen h-screen overflow-y-auto' : 'pitchin-classic fixed inset-0 z-[41] isolate bg-black w-screen h-screen overflow-hidden'}
       data-mode={plan ? planMode : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}

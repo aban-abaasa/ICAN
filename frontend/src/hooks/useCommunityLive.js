@@ -49,7 +49,14 @@ const RECONNECT_GRACE_MS = 8000;
 const presenceChannelFor = (scope) => `live-presence:${scope}`;
 const signalChannelName = (streamId) => `live-signal:${streamId}`;
 
-export const useCommunityLive = ({ selfId, selfName, canBroadcast, scope = 'community' }) => {
+export const useCommunityLive = ({
+  selfId,
+  selfName,
+  canBroadcast,
+  scope = 'community',
+  initialFacingMode = 'user',
+  captureAudio = true,
+}) => {
   // Any number of people can broadcast to the same scope at once — this is
   // every currently-live broadcaster (not just one), oldest-started-first so
   // the newest live lands last, same "latest at the bottom" ordering as the
@@ -61,7 +68,7 @@ export const useCommunityLive = ({ selfId, selfName, canBroadcast, scope = 'comm
   const [remoteStream, setRemoteStream] = useState(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
-  const [facingMode, setFacingMode] = useState('user');
+  const [facingMode, setFacingMode] = useState(initialFacingMode);
   const [canSwitchCamera, setCanSwitchCamera] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -110,10 +117,10 @@ export const useCommunityLive = ({ selfId, selfName, canBroadcast, scope = 'comm
     pendingIceRef.current.clear();
     setLocalStream(null);
     setRemoteStream(null);
-    setFacingMode('user');
+    setFacingMode(initialFacingMode);
     setCanSwitchCamera(false);
     setIsScreenSharing(false);
-  }, []);
+  }, [initialFacingMode]);
 
   const untrackSelfPresence = useCallback(async () => {
     try { await presenceChannelRef.current?.untrack(); } catch (_) { /* not tracked */ }
@@ -246,18 +253,19 @@ export const useCommunityLive = ({ selfId, selfName, canBroadcast, scope = 'comm
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: true,
+        video: { facingMode: { ideal: initialFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: captureAudio,
       });
     } catch (err) {
-      setError(err?.name === 'NotAllowedError' ? 'Camera/microphone permission denied' : 'Could not access camera/microphone');
+      const mediaLabel = captureAudio ? 'camera/microphone' : 'camera';
+      setError(err?.name === 'NotAllowedError' ? `${mediaLabel[0].toUpperCase()}${mediaLabel.slice(1)} permission denied` : `Could not access ${mediaLabel}`);
       return;
     }
     localStreamRef.current = stream;
     setLocalStream(stream);
-    setMicOn(true);
+    setMicOn(captureAudio);
     setCamOn(true);
-    setFacingMode('user');
+    setFacingMode(initialFacingMode);
     // Only offer the flip-camera control when there's actually more than one
     // camera to flip to (front+back phone, not a single desktop webcam).
     // Device labels are only populated after permission is granted, which it
@@ -334,7 +342,7 @@ export const useCommunityLive = ({ selfId, selfName, canBroadcast, scope = 'comm
           } catch (err) { console.warn('[useCommunityLive] failed to notify:', err); }
         }
       });
-  }, [canBroadcast, createBroadcasterPeer, send, flushPendingIce]);
+  }, [canBroadcast, captureAudio, initialFacingMode, createBroadcasterPeer, send, flushPendingIce]);
 
   const stopLive = useCallback(() => {
     if (roleRef.current !== 'broadcasting') return;

@@ -177,8 +177,13 @@ const PublicStatusViewer = ({ statusId, feedStatuses = [], onPosition, onEnd, on
     const onKey = (e) => {
       if (showComments || showAuthModal) return;
       if (/^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) return;
-      if (e.key === 'ArrowRight') goNext();
-      else if (e.key === 'ArrowLeft') goPrev();
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        goPrev();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
