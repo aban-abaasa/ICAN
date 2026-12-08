@@ -51,6 +51,7 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
   const [videoReady, setVideoReady] = useState(false);
   const [portraitVideo, setPortraitVideo] = useState(false);
   const [previewTimedOut, setPreviewTimedOut] = useState(false);
+  const [videoRetry, setVideoRetry] = useState(0);
   const isPhoneCamera = entry.type === 'camera' && entry.sourceType === 'phone-live';
   const phoneLive = useCommunityLive({
     selfId: phoneViewerIdRef.current,
@@ -110,7 +111,7 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
     }
     if (active) playVideo();
     else video.pause();
-  }, [active, entry.type, entry.url, muted, isPhoneCamera, phoneLive.remoteStream, liveState?.localStream, liveState?.remoteStream, liveState?.role, liveStageRef, liveStream, onAutoplayBlocked, onPlaybackStarted]);
+  }, [active, entry.type, entry.url, muted, videoRetry, isPhoneCamera, phoneLive.remoteStream, liveState?.localStream, liveState?.remoteStream, liveState?.role, liveStageRef, liveStream, onAutoplayBlocked, onPlaybackStarted]);
 
   useEffect(() => {
     setMediaError(false);
@@ -144,13 +145,13 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
         <iframe src={entry.url} title={`${displayName} live stream`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0" />
       ) : isVideo && !mediaError && (!isLive || liveStream) && (!isPhoneCamera || liveStream) ? (
         <video
-          key={entry.id}
+          key={`${entry.id}:${videoRetry}`}
           ref={(element) => {
             videoRef.current = element;
           }}
           src={isLive || entry.type === 'camera' ? entry.url || undefined : entry.url}
           poster={entry.poster || undefined}
-          crossOrigin="anonymous"
+          crossOrigin={entry.type === 'camera' ? 'anonymous' : undefined}
           autoPlay={active}
           muted={isLive && liveState?.role === 'broadcasting' ? true : muted}
           loop={entry.type === 'camera'}
@@ -163,7 +164,20 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
           onLoadedData={markDecodedFrame}
           onPlaying={markDecodedFrame}
           onTimeUpdate={markDecodedFrame}
-          onError={() => setMediaError(true)}
+          onCanPlay={(event) => {
+            if (active && event.currentTarget.paused) {
+              event.currentTarget.play().catch(() => {});
+            }
+          }}
+          onError={(event) => {
+            const mediaError = event.currentTarget.error;
+            console.warn('[DashboardMediaFeed] Video playback failed', {
+              type: entry.type,
+              code: mediaError?.code,
+              message: mediaError?.message,
+            });
+            setMediaError(true);
+          }}
           onEnded={entry.type === 'pitch' || entry.type === 'status-video' ? onNext : undefined}
           className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'bg-black object-contain' : 'object-cover'}`}
           aria-label={displayName}
@@ -183,6 +197,7 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
           <p className={`relative z-10 font-semibold ${sideBySide ? 'text-[9px]' : 'text-sm'}`}>{mediaError ? 'Video could not be loaded · showing preview image' : isLive ? 'Connecting to Community Live…' : isPhoneCamera ? (phoneLive.role === 'watching' ? 'Connecting to phone camera…' : 'Phone camera is offline') : displayName}</p>
           {isPhoneCamera && !mediaError && <p className="relative z-10 max-w-[15rem] text-[10px] text-white/60">Open its pairing QR on the camera phone and tap Start live camera.</p>}
           {mediaError && entry.type === 'camera' && <a className="relative z-10 inline-flex items-center gap-1 text-[9px] text-cyan-200 underline sm:text-xs" href={entry.url} target="_blank" rel="noreferrer">Open stream <ExternalLink className="h-3 w-3" /></a>}
+          {mediaError && isVideo && <button type="button" onClick={() => { setMediaError(false); setVideoReady(false); setPreviewTimedOut(false); setVideoRetry((count) => count + 1); }} className="relative z-10 rounded-full bg-black/60 px-2 py-1 text-[9px] font-semibold text-white">Retry video</button>}
           {mediaError && onOpenContent && <button type="button" onClick={onOpenContent} className="relative z-10 rounded-full bg-black/60 px-2 py-1 text-[8px] font-semibold text-white">Open {entry.type === 'pitch' ? 'Pitchin' : 'video options'}</button>}
         </div>
       )}
