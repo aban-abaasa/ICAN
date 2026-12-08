@@ -601,9 +601,14 @@ export const useCommunityLive = ({
           if (!isCurrentWatch() || viewerPcRef.current !== pc) return;
           const stream = event.streams?.[0];
           if (stream) {
-            remoteStreamRef.current = stream;
+            // Give React a new stream identity for each arriving track. Some
+            // browsers deliver video and audio in separate ontrack events;
+            // reusing the same MediaStream object can otherwise hide the
+            // viewer audio control after the video stream has rendered.
+            const receivedStream = new MediaStream(stream.getTracks());
+            remoteStreamRef.current = receivedStream;
             clearViewerConnectTimeout();
-            setRemoteStream(stream);
+            setRemoteStream(receivedStream);
           }
           else if (event.track) setRemoteStream((current) => {
             const merged = current || new MediaStream();
