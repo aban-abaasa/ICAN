@@ -336,6 +336,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const [tvPromptMessage, setTvPromptMessage] = useState('');
   const [tvConnected, setTvConnected] = useState(false);
   const [tvPresentationUrl, setTvPresentationUrl] = useState('');
+  const [tvTargetId, setTvTargetId] = useState('');
   const tvRemoteCleanupRef = useRef(null);
 
   useEffect(() => () => tvRemoteCleanupRef.current?.(), []);
@@ -461,6 +462,12 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, [liveState?.role]);
 
   const activeEntry = entries[activeIndex] || entries[0];
+  const liveTvTargets = entries.filter((entry) => entry.type === 'community-live' && entry.streamId);
+  const tvTargets = [
+    ...liveTvTargets,
+    ...(activeEntry && !liveTvTargets.some((entry) => entry.id === activeEntry.id) ? [activeEntry] : []),
+  ];
+  const tvTargetEntry = tvTargets.find((entry) => entry.id === tvTargetId) || activeEntry;
 
   const openPitchinViewer = useCallback((index = activeIndex) => {
     const startIndex = Math.max(0, Math.min(entries.length - 1, index));
@@ -690,21 +697,45 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     }
   };
 
-  const openTvPrompt = () => {
+  const tvPathForEntry = (entry) => {
     let path = '';
-    if (activeEntry?.type === 'pitch' && activeEntry.pitchId) path = `/pitchin/${encodeURIComponent(activeEntry.pitchId)}`;
-    else if ((activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') && activeEntry.statusId) path = `/status/${encodeURIComponent(activeEntry.statusId)}`;
-    else if (activeEntry?.type === 'community-live') {
-      const streamParam = activeEntry.streamId ? `&stream=${encodeURIComponent(activeEntry.streamId)}` : '';
-      const scopeParam = activeEntry.scope && activeEntry.scope !== 'community' ? `&liveScope=${encodeURIComponent(activeEntry.scope)}` : '';
-      path = `/?join=community-live${streamParam}${scopeParam}`;
+    if (entry?.type === 'pitch' && entry.pitchId) path = `/pitchin/${encodeURIComponent(entry.pitchId)}`;
+    else if ((entry?.type === 'status-video' || entry?.type === 'status-image') && entry.statusId) path = `/status/${encodeURIComponent(entry.statusId)}`;
+    else if (entry?.type === 'community-live' && entry.streamId) {
+      const url = new URL('/', window.location.origin);
+      url.searchParams.set('join', 'community-live');
+      url.searchParams.set('stream', entry.streamId);
+      if (entry.scope && entry.scope !== 'community') url.searchParams.set('liveScope', entry.scope);
+      return url.toString();
     }
-    setTvPresentationUrl(path ? new URL(path, window.location.origin).toString() : '');
+    return path ? new URL(path, window.location.origin).toString() : '';
+  };
+
+  const openTvPrompt = () => {
+    const activeLiveId = liveState?.streamId;
+    const activeLiveTarget = liveTvTargets.find((entry) => entry.streamId === activeLiveId);
+    // A live feed is the more time-sensitive screen target than a recorded
+    // pitch. Start with the live that this device is broadcasting/watching,
+    // or the only/newest live feed, and let the viewer switch to the pitch.
+    const preferredTarget = activeEntry?.type === 'pitch' && liveTvTargets.length > 0
+      ? activeLiveTarget || liveTvTargets[0]
+      : activeEntry;
+    setTvTargetId(preferredTarget?.id || '');
+    setTvPresentationUrl(tvPathForEntry(preferredTarget));
     setTvPromptMessage('');
     setTvConnected(false);
     tvRemoteCleanupRef.current?.();
     tvRemoteCleanupRef.current = null;
     setTvPromptOpen(true);
+  };
+
+  const changeTvTarget = (event) => {
+    const nextTarget = tvTargets.find((entry) => entry.id === event.target.value);
+    if (!nextTarget) return;
+    setTvTargetId(nextTarget.id);
+    setTvPresentationUrl(tvPathForEntry(nextTarget));
+    setTvPromptMessage('');
+    setTvConnected(false);
   };
 
   const startTvPagePresentation = async () => {
@@ -731,7 +762,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   };
 
   const connectActiveToTv = async () => {
-    if (activeEntry?.type === 'camera') {
+    if (tvTargetEntry?.type === 'camera') {
       setTvPromptMessage('Create a camera view link first so you can choose its password and expiry. The TV will open that shared page, and this phone stays free.');
       connectAfterShareRef.current = true;
       setCameraManagerOpen(true);
@@ -742,7 +773,8 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       return;
     }
     const video = activeVideoRef.current;
-    if (video && !video.srcObject && typeof video.webkitShowPlaybackTargetPicker === 'function') {
+    const targetIsCurrentVideo = tvTargetEntry?.id === activeEntry?.id && tvTargetEntry?.type !== 'community-live';
+    if (targetIsCurrentVideo && video && !video.srcObject && typeof video.webkitShowPlaybackTargetPicker === 'function') {
       tvRemoteCleanupRef.current?.();
       const updateAirPlayState = () => {
         const connected = Boolean(video.webkitCurrentPlaybackTargetIsWireless);
@@ -756,7 +788,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       setTvPromptMessage('Choose an AirPlay screen in the picker. If none appears, use the screen mirroring instructions below.');
       return;
     }
-    const remote = video && !video.srcObject ? video.remote : null;
+    const remote = targetIsCurrentVideo && video && !video.srcObject ? video.remote : null;
     if (remote && typeof remote.prompt === 'function') {
       tvRemoteCleanupRef.current?.();
       const onConnecting = () => setTvPromptMessage('Connecting to the selected screen…');
@@ -1180,6 +1212,21 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
               </div>
               <button type="button" onClick={() => setTvPromptOpen(false)} className="rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Close watch options"><X className="h-4 w-4" /></button>
             </div>
+            {tvTargets.length > 1 && (
+              <label className="mt-4 block">
+                <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-slate-400">What should play on the TV?</span>
+                <select value={tvTargetEntry?.id || ''} onChange={changeTvTarget} className="min-h-10 w-full rounded-lg border border-white/10 bg-slate-900 px-3 text-xs font-semibold text-white outline-none focus:border-cyan-300/50">
+                  {tvTargets.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.type === 'community-live' ? `LIVE · ${entry.title}` : entry.type === 'pitch' ? `Pitchin · ${entry.title}` : entry.type === 'camera' ? `Camera · ${entry.title}` : `Update · ${entry.title}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {activeEntry?.type === 'pitch' && tvTargetEntry?.type === 'community-live' && (
+              <p className="mt-2 rounded-lg bg-rose-400/[0.07] px-2.5 py-2 text-[10px] leading-relaxed text-rose-100">A live feed is running, so it is selected for the TV first. Use the picker above to send the Pitchin video instead.</p>
+            )}
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={connectActiveToTv} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-cyan-500 px-3 text-sm font-bold text-slate-950 hover:bg-cyan-400"><Monitor className="h-4 w-4" /> Connect to TV</button>
               <button type="button" onClick={openActiveOnPhone} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-sm font-semibold text-white hover:bg-white/10"><PlayCircle className="h-4 w-4" /> {activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image' ? 'Open Updates' : 'Open Pitchin'}</button>
@@ -1196,7 +1243,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
             )}
             {tvPromptMessage && <p role="status" className="mt-3 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.05] p-2.5 text-xs leading-relaxed text-cyan-100">{tvPromptMessage}</p>}
             {tvConnected && <p className="mt-2 text-[10px] text-emerald-300">Screen connection is active.</p>}
-            {activeEntry?.type === 'camera' && <p className="mt-3 text-[10px] leading-relaxed text-slate-500">Camera feeds open on TV through your shared camera page, with the password and expiry you choose.</p>}
+            {tvTargetEntry?.type === 'camera' && <p className="mt-3 text-[10px] leading-relaxed text-slate-500">Camera feeds open on TV through your shared camera page, with the password and expiry you choose.</p>}
             <details className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2">
               <summary className="cursor-pointer text-[11px] font-semibold text-slate-300">Screen not listed? See other ways</summary>
               <p className="mt-2 text-[10px] leading-relaxed text-slate-400">{getScreenMirroringHelp()} If the TV is not listed, check that both devices can reach the same local network.</p>
