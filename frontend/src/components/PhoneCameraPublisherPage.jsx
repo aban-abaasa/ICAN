@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, FlipHorizontal, Radio, ShieldCheck, Sun, Wifi, WifiOff, Zap, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, CameraOff, FlipHorizontal, Mic, MicOff, Radio, ShieldCheck, Sun, Wifi, WifiOff, Zap, ZoomIn, ZoomOut } from 'lucide-react';
 import useCommunityLive from '../hooks/useCommunityLive';
 import { phoneCameraScopeFromToken } from '../services/phoneCameraService';
 
@@ -18,13 +18,14 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible');
   const [cameraControls, setCameraControls] = useState(null);
   const [cameraControlError, setCameraControlError] = useState('');
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const live = useCommunityLive({
     selfId: publisherIdRef.current,
     selfName: 'Phone camera',
     canBroadcast: Boolean(scope),
     scope,
     initialFacingMode: 'environment',
-    captureAudio: false,
+    captureAudio: voiceEnabled,
   });
 
   useEffect(() => {
@@ -170,7 +171,7 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
             {!live.localStream && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 px-6 text-center">
               {isLive ? <Radio className="h-8 w-8 animate-pulse text-rose-300" /> : <CameraOff className="h-8 w-8 text-slate-400" />}
               <p className="text-sm font-semibold">{isLive ? 'Starting phone camera…' : 'Camera preview will appear here'}</p>
-              <p className="max-w-sm text-xs text-slate-400">Allow camera access when your browser asks. This page sends video only; microphone audio is off.</p>
+              <p className="max-w-sm text-xs text-slate-400">Allow camera{voiceEnabled ? ' and microphone' : ''} access when your browser asks. {voiceEnabled ? 'Voice is included in the live feed.' : 'This feed is video only.'}</p>
             </div>}
             <span className={`absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide ${isLive ? 'bg-red-600/90 text-white' : 'bg-black/60 text-slate-300'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isLive ? 'animate-pulse bg-white' : 'bg-slate-400'}`} />{isLive ? `LIVE · ${formatDuration(live.elapsed)}` : 'Camera offline'}
@@ -183,10 +184,14 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
             {live.error && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-500/10 p-3 text-xs text-rose-200">{live.error}</p>}
 
             {!isLive ? (
-              <button type="button" onClick={live.goLive} disabled={!scope || Boolean(pairingError)} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-wait disabled:opacity-50"><Radio className="h-4 w-4" />{scope ? 'Start phone camera' : 'Preparing secure pairing…'}</button>
+              <div className="space-y-2">
+                <button type="button" onClick={live.goLive} disabled={!scope || Boolean(pairingError)} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-wait disabled:opacity-50"><Radio className="h-4 w-4" /><span>{scope ? (voiceEnabled ? "Start phone camera with voice" : "Start video-only camera") : "Preparing secure pairing…"}</span></button>
+                <button type="button" onClick={() => setVoiceEnabled((enabled) => !enabled)} disabled={!scope || Boolean(pairingError)} className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold disabled:opacity-50 ${voiceEnabled ? "border-cyan-300/25 bg-cyan-300/10 text-cyan-100" : "border-white/10 bg-black/45 text-slate-300"}`} aria-pressed={voiceEnabled}>{voiceEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}<span>{voiceEnabled ? "Voice on - tap for video only" : "Voice off - tap to include microphone"}</span></button>
+              </div>
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-2">
+                  {live.localStream?.getAudioTracks?.().length > 0 && <button type="button" onClick={live.toggleMic} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold ${live.micOn ? "border-white/10 bg-white/[0.06] text-white" : "border-amber-300/30 bg-amber-300/10 text-amber-100"}`} aria-label={live.micOn ? "Mute voice feed" : "Unmute voice feed"}>{live.micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}<span>{live.micOn ? "Mute voice" : "Voice muted"}</span></button>}
                   {live.canSwitchCamera && <button type="button" onClick={live.switchCamera} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-xs font-semibold text-white"><FlipHorizontal className="h-4 w-4" /> Flip camera</button>}
                   {cameraControls?.torchSupported && <button type="button" onClick={() => applyCameraConstraint('torch', !cameraControls.torch)} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold ${cameraControls.torch ? 'border-amber-300/40 bg-amber-300/15 text-amber-100' : 'border-white/10 bg-white/[0.06] text-white'}`}><Zap className="h-4 w-4" /> {cameraControls.torch ? 'Flashlight on' : 'Flashlight'}</button>}
                   <button type="button" onClick={live.stopLive} className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-500"><CameraOff className="h-4 w-4" /> Stop live camera</button>

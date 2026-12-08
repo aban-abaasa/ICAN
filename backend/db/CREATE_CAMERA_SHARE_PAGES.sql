@@ -89,6 +89,7 @@ BEGIN
       OR NULLIF(TRIM(source->>'name'), '') IS NULL
       OR length(source->>'name') > 100
       OR COALESCE(source->>'source_type', 'network') NOT IN ('network', 'phone-live')
+      OR (source ? 'recording_allowed' AND jsonb_typeof(source->'recording_allowed') != 'boolean')
       OR (
         COALESCE(source->>'source_type', 'network') = 'network'
         AND (
@@ -109,6 +110,7 @@ BEGIN
     'id', COALESCE(NULLIF(source->>'id', ''), gen_random_uuid()::TEXT),
     'name', TRIM(source->>'name'),
     'source_type', COALESCE(source->>'source_type', 'network'),
+    'recording_allowed', COALESCE((source->>'recording_allowed')::BOOLEAN, TRUE),
     'url', NULLIF(TRIM(source->>'url'), ''),
     'playback_mode', COALESCE(source->>'playback_mode', 'video'),
     'live_scope', NULLIF(source->>'live_scope', '')

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Camera, Check, ChevronDown, ChevronUp, Monitor, PlayCircle, ExternalLink, Eye, Globe, LayoutGrid, Mic, MicOff,
+  Camera, Check, ChevronDown, ChevronUp, Monitor, PlayCircle, ExternalLink, Eye, Globe, LayoutGrid, Maximize2, Mic, MicOff,
   Plus, Radio, Save, ScrollText, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -66,6 +66,7 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
   const videoRef = useRef(null);
   const phoneViewerIdRef = useRef(`phone-camera-viewer-${Math.random().toString(36).slice(2, 12)}`);
   const attemptedPhoneStreamRef = useRef('');
+  const phoneRetryCountRef = useRef(0);
   const [mediaError, setMediaError] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [portraitVideo, setPortraitVideo] = useState(false);
@@ -82,15 +83,44 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
     if (!active || !isPhoneCamera) {
       if (phoneLive.role === 'watching') phoneLive.stopWatching();
       attemptedPhoneStreamRef.current = '';
+      phoneRetryCountRef.current = 0;
+      return;
+    }
+    const streams = [...phoneLive.liveStreams].sort((a, b) => new Date(a.startedAt || 0) - new Date(b.startedAt || 0));
+    const stream = streams[streams.length - 1];
+    if (phoneLive.role === 'watching') {
+      if (stream?.streamId && phoneLive.activeStream?.streamId !== stream.streamId) {
+        attemptedPhoneStreamRef.current = '';
+        phoneLive.stopWatching();
+      }
       return;
     }
     if (phoneLive.role !== 'idle') return;
-    const stream = phoneLive.liveStreams[0];
-    if (phoneLive.liveStreams.length === 1 && stream?.streamId && attemptedPhoneStreamRef.current !== stream.streamId) {
+    if (!stream?.streamId) return;
+    if (attemptedPhoneStreamRef.current !== stream.streamId) {
       attemptedPhoneStreamRef.current = stream.streamId;
+      phoneRetryCountRef.current = 0;
       phoneLive.watch(stream.streamId);
+      return;
     }
-  }, [active, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.stopWatching, phoneLive.watch]);
+    if ((phoneLive.error || phoneLive.endReason) && phoneRetryCountRef.current < 3) {
+      const retryDelay = Math.min(1000 * (2 ** phoneRetryCountRef.current), 8000);
+      const retryTimer = window.setTimeout(() => {
+        phoneRetryCountRef.current += 1;
+        phoneLive.watch(stream.streamId);
+      }, retryDelay);
+      return () => window.clearTimeout(retryTimer);
+    }
+  }, [active, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.activeStream?.streamId, phoneLive.error, phoneLive.endReason, phoneLive.stopWatching, phoneLive.watch]);
+
+  const retryPhoneCamera = () => {
+    phoneRetryCountRef.current = 0;
+    const streams = [...phoneLive.liveStreams].sort((a, b) => new Date(a.startedAt || 0) - new Date(b.startedAt || 0));
+    const stream = streams[streams.length - 1];
+    if (!stream?.streamId) return;
+    attemptedPhoneStreamRef.current = stream.streamId;
+    phoneLive.watch(stream.streamId);
+  };
   const effectiveLiveState = isPhoneCamera ? phoneLive : liveState;
   const liveStream = effectiveLiveState?.role === 'broadcasting' ? effectiveLiveState.localStream : effectiveLiveState?.remoteStream;
   const displayName = entry.title || (entry.type === 'camera' ? entry.name : 'Community update');
@@ -224,7 +254,9 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
           {mediaError && entry.poster && <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${entry.type === 'pitch' || entry.type === 'status-video' ? 'object-contain' : 'object-cover'}`} />}
           {isLive ? <Radio className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-rose-400`} /> : entry.type === 'camera' ? <Camera className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-cyan-300`} /> : <PlayCircle className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-violet-300`} />}
           <p className={`relative z-10 font-semibold ${sideBySide ? 'text-[9px]' : 'text-sm'}`}>{mediaError ? 'Video could not be loaded · showing preview image' : isLive ? 'Connecting to Community Live…' : isPhoneCamera ? (phoneLive.role === 'watching' ? 'Connecting to phone camera…' : 'Phone camera is offline') : displayName}</p>
-          {isPhoneCamera && !mediaError && <p className="relative z-10 max-w-[15rem] text-[10px] text-white/60">Open its pairing QR on the camera phone and tap Start live camera.</p>}
+          {isPhoneCamera && !mediaError && <p className="relative z-10 max-w-[15rem] text-[10px] text-white/60">{phoneLive.liveStreams.length > 0 ? 'Connecting to the paired phone camera.' : 'Start live on the paired phone and its camera will appear here.'}</p>}
+          {isPhoneCamera && phoneLive.error && <p role="status" className="relative z-10 max-w-[16rem] text-[10px] text-amber-200">{phoneLive.error}</p>}
+          {isPhoneCamera && active && phoneLive.role === 'idle' && phoneLive.liveStreams.length > 0 && phoneRetryCountRef.current >= 3 && <button type="button" onClick={retryPhoneCamera} className="relative z-10 rounded-full bg-cyan-500/80 px-3 py-1.5 text-[10px] font-semibold text-white">Reconnect camera</button>}
           {mediaError && entry.type === 'camera' && <a className="relative z-10 inline-flex items-center gap-1 text-[9px] text-cyan-200 underline sm:text-xs" href={entry.url} target="_blank" rel="noreferrer">Open stream <ExternalLink className="h-3 w-3" /></a>}
           {mediaError && isVideo && <button type="button" onClick={() => { setMediaError(false); setVideoReady(false); setPreviewTimedOut(false); setVideoRetry((count) => count + 1); }} className="relative z-10 rounded-full bg-black/60 px-2 py-1 text-[9px] font-semibold text-white">Retry video</button>}
           {mediaError && onOpenContent && <button type="button" onClick={onOpenContent} className="relative z-10 rounded-full bg-black/60 px-2 py-1 text-[8px] font-semibold text-white">Open {entry.type === 'pitch' ? 'Pitchin' : 'video options'}</button>}
@@ -288,9 +320,201 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
   );
 };
 
+const CameraGridTile = ({ camera, active, wide = false, onOpenWide }) => {
+  const cardRef = useRef(null);
+  const videoRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recordedChunksRef = useRef([]);
+  const phoneViewerIdRef = useRef(`camera-grid-viewer-${camera.id}-${Math.random().toString(36).slice(2, 10)}`);
+  const attemptedStreamRef = useRef('');
+  const retryCountRef = useRef(0);
+  const [retryTick, setRetryTick] = useState(0);
+  const [mediaError, setMediaError] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [recording, setRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState('');
+  const isPhoneCamera = camera.sourceType === 'phone-live';
+  const phoneLive = useCommunityLive({
+    selfId: phoneViewerIdRef.current,
+    selfName: `${camera.name || 'Camera'} viewer`,
+    canBroadcast: false,
+    scope: active && visible && isPhoneCamera && /^camera-phone:[a-f0-9]{64}$/.test(camera.liveScope || '') ? camera.liveScope : '',
+  });
+
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!active) {
+      setVisible(false);
+      return undefined;
+    }
+    if (!node) return undefined;
+    if (!('IntersectionObserver' in window)) {
+      setVisible(true);
+      return undefined;
+    }
+    const root = node.parentElement?.closest('[data-camera-grid-scroll]') || null;
+    const observer = new IntersectionObserver((entries) => setVisible(Boolean(entries[0]?.isIntersecting)), { root, threshold: 0.12 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || !visible || !isPhoneCamera) {
+      if (phoneLive.role === 'watching') phoneLive.stopWatching();
+      attemptedStreamRef.current = '';
+      retryCountRef.current = 0;
+      return undefined;
+    }
+
+    const streams = [...phoneLive.liveStreams].sort((a, b) => new Date(a.startedAt || 0) - new Date(b.startedAt || 0));
+    const stream = streams[streams.length - 1];
+    if (phoneLive.role === 'watching') {
+      if (stream?.streamId && phoneLive.activeStream?.streamId !== stream.streamId) {
+        attemptedStreamRef.current = '';
+        phoneLive.stopWatching();
+      }
+      return undefined;
+    }
+    if (phoneLive.role !== 'idle') return undefined;
+    if (!stream?.streamId) {
+      attemptedStreamRef.current = '';
+      return undefined;
+    }
+    if (attemptedStreamRef.current !== stream.streamId) {
+      attemptedStreamRef.current = stream.streamId;
+      retryCountRef.current = 0;
+      phoneLive.watch(stream.streamId);
+      return undefined;
+    }
+    if ((phoneLive.error || phoneLive.endReason) && retryCountRef.current < 3) {
+      const retryTimer = window.setTimeout(() => {
+        retryCountRef.current += 1;
+        attemptedStreamRef.current = '';
+        setRetryTick((tick) => tick + 1);
+      }, Math.min(1000 * (2 ** retryCountRef.current), 8000));
+      return () => window.clearTimeout(retryTimer);
+    }
+    return undefined;
+  }, [active, visible, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.activeStream?.streamId, phoneLive.error, phoneLive.endReason, phoneLive.stopWatching, phoneLive.watch, retryTick]);
+
+  useEffect(() => {
+    if (!isPhoneCamera) return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
+    video.srcObject = phoneLive.remoteStream || null;
+    if (active && visible && phoneLive.remoteStream) video.play().catch(() => {});
+    else video.pause();
+    return undefined;
+  }, [active, visible, isPhoneCamera, phoneLive.remoteStream]);
+
+  useEffect(() => {
+    setMediaError(false);
+  }, [camera.id]);
+
+  useEffect(() => () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  }, []);
+
+  const isPhoneLive = Boolean(phoneLive.remoteStream);
+  const phoneStatus = phoneLive.error ? 'Connection issue' : phoneLive.liveStreams.length ? 'Connecting' : 'Waiting for phone';
+  const status = isPhoneCamera ? (isPhoneLive ? 'Live' : phoneStatus) : mediaError ? 'Unavailable' : 'Live feed';
+  const canRecord = (isPhoneCamera && isPhoneLive) || (!isPhoneCamera && visible && camera.playbackMode !== 'iframe' && Boolean(camera.url));
+  const toggleLocalRecording = () => {
+    setRecordingError('');
+    if (recording && recorderRef.current?.state === 'recording') {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    const video = videoRef.current;
+    const captureStream = video?.captureStream || video?.webkitCaptureStream;
+    if (!window.MediaRecorder || (!isPhoneCamera && !captureStream)) {
+      setRecordingError('Local recording is not available in this browser.');
+      return;
+    }
+    try {
+      const stream = isPhoneCamera ? phoneLive.remoteStream : captureStream.call(video);
+      const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const extension = mimeType?.includes('mp4') ? 'mp4' : 'webm';
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data?.size) recordedChunksRef.current.push(event.data); };
+      recorder.onerror = () => { setRecording(false); setRecordingError('The browser could not record this feed.'); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || mimeType || 'video/webm' });
+        recordedChunksRef.current = [];
+        if (!blob.size) return;
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = `${(camera.name || 'icanera-camera').replace(/[^a-z0-9_-]+/gi, '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch (error) {
+      setRecordingError(error?.message || 'Could not start a local recording.');
+    }
+  };
+
+  return (
+    <article ref={cardRef} className={`group relative isolate overflow-hidden rounded-xl border border-white/10 bg-black text-white shadow-lg ${wide ? 'h-full w-full rounded-none border-0' : 'aspect-video min-h-[130px]'}`}>
+      {isPhoneCamera ? (
+        <>
+          <video ref={videoRef} autoPlay muted={muted} playsInline className={`absolute inset-0 h-full w-full ${wide ? 'object-contain' : 'object-cover'} ${isPhoneLive ? 'block' : 'hidden'}`} />
+          {!isPhoneLive && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-3 text-center">
+            <Smartphone className="h-6 w-6 text-violet-300" />
+            <span className="text-[10px] font-semibold text-slate-200">{phoneStatus}</span>
+            {phoneLive.error && <span className="line-clamp-2 text-[9px] text-rose-200">{phoneLive.error}</span>}
+          </div>}
+        </>
+      ) : camera.playbackMode === 'iframe' ? (
+        <iframe src={active && visible ? camera.url : undefined} title={`${camera.name} live camera`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0 bg-black" />
+      ) : (
+        <video ref={videoRef} src={active && visible ? camera.url : undefined} autoPlay={active && visible} muted={muted} playsInline controls={wide} preload={active && visible ? 'auto' : 'none'} onError={() => setMediaError(true)} className={`absolute inset-0 h-full w-full ${wide ? 'object-contain' : 'object-cover'}`} />
+      )}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/75" />
+      <div className="absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-2 p-2.5">
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${status === 'Live' || status === 'Live feed' ? 'bg-rose-600/85 text-white' : 'bg-slate-950/75 text-slate-200'}`}>
+          {(status === 'Live' || status === 'Live feed') && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />}{status}
+        </span>
+        <div className="flex items-center gap-1">
+          {camera.playbackMode !== 'iframe' && <button type="button" onClick={() => { const nextMuted = !muted; setMuted(nextMuted); if (videoRef.current) videoRef.current.muted = nextMuted; }} className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur hover:bg-black/85" aria-label={muted ? `Turn on sound for ${camera.name}` : `Mute ${camera.name}`} title={muted ? 'Turn sound on' : 'Mute'}>
+            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>}
+          {canRecord && <button type="button" onClick={toggleLocalRecording} className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[9px] font-bold text-white backdrop-blur ${recording ? 'bg-rose-600/90' : 'bg-black/65 hover:bg-black/85'}`} aria-label={recording ? `Stop and save ${camera.name} locally` : `Record ${camera.name} locally`}>
+            <Save className="h-3 w-3" /><span className="hidden min-[440px]:inline">{recording ? 'Stop' : 'Record'}</span>
+          </button>}
+          {!wide && <button type="button" onClick={() => onOpenWide(camera.id)} className="inline-flex h-7 items-center gap-1 rounded-full bg-black/65 px-2 text-[9px] font-bold text-white backdrop-blur hover:bg-black/85" aria-label={`Open ${camera.name} wide`}>
+            <Maximize2 className="h-3 w-3" /><span className="hidden min-[440px]:inline">Open wide</span>
+          </button>}
+        </div>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 z-10 p-2.5">
+        <p className={`${wide ? 'text-base sm:text-lg' : 'text-[10px] sm:text-xs'} truncate font-bold`}>{camera.name}</p>
+        <p className="mt-0.5 truncate text-[9px] text-white/70">{recordingError || (isPhoneCamera ? 'Paired phone camera · save clips to this device' : camera.sourceType === 'internet' ? 'Online camera · save clips to this device' : 'CCTV / NVR feed · save clips to this device')}</p>
+      </div>
+      {onOpenWide && !wide && <button type="button" onClick={() => onOpenWide(camera.id)} className="absolute inset-0 z-[5] cursor-pointer" aria-label={`Select ${camera.name} camera`} />}
+    </article>
+  );
+};
+
 const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false }) => {
   const { user } = useAuth();
   const userId = user?.id || user?.email || 'guest';
+  const publicLiveDiscoveryIdRef = useRef(`pitchin-live-discovery-${Math.random().toString(36).slice(2, 12)}`);
+  const publicLiveDiscovery = useCommunityLive({
+    selfId: publicLiveDiscoveryIdRef.current,
+    selfName: 'Pitchin feed viewer',
+    canBroadcast: false,
+    scope: 'community',
+  });
+  const liveStreams = useMemo(() => publicLiveDiscovery.liveStreams.map((stream) => ({ ...stream, scope: 'community' })), [publicLiveDiscovery.liveStreams]);
   const feedRef = useRef(null);
   const activeIndexRef = useRef(0);
   const pitchinViewerFeedRef = useRef(null);
@@ -300,6 +524,11 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const [pitches, setPitches] = useState([]);
   const [statuses, setStatuses] = useState([]);
   const [cameraSources, setCameraSources] = useState(() => readCameraSources(userId));
+  const [shareCameraIds, setShareCameraIds] = useState(() => readCameraSources(userId).map((camera) => camera.id));
+  const [cameraGridMode, setCameraGridMode] = useState(() => readCameraSources(userId).length > 0);
+  const [cameraWallOpen, setCameraWallOpen] = useState(false);
+  const [cameraWallGrid, setCameraWallGrid] = useState(true);
+  const [focusedCameraId, setFocusedCameraId] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [pitchinViewerOpen, setPitchinViewerOpen] = useState(false);
   const [pitchinViewerIndex, setPitchinViewerIndex] = useState(0);
@@ -319,7 +548,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const [recording, setRecording] = useState(false);
   const [recordingError, setRecordingError] = useState('');
   const [liveState, setLiveState] = useState(null);
-  const [liveStreams, setLiveStreams] = useState([]);
   const connectAfterShareRef = useRef(false);
   const [shareTitle, setShareTitle] = useState('Camera view');
   const [shareLayout, setShareLayout] = useState('scroll');
@@ -330,6 +558,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState('');
   const [createdShareUrl, setCreatedShareUrl] = useState('');
+  const [createdSharePin, setCreatedSharePin] = useState('');
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
   const [presentationMessage, setPresentationMessage] = useState('');
   const [tvPromptOpen, setTvPromptOpen] = useState(false);
@@ -369,7 +598,10 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, []);
 
   useEffect(() => {
-    setCameraSources(readCameraSources(userId));
+    const savedCameras = readCameraSources(userId);
+    setCameraSources(savedCameras);
+    setShareCameraIds(savedCameras.map((camera) => camera.id));
+    setCameraGridMode(savedCameras.length > 0);
   }, [userId]);
 
   useEffect(() => {
@@ -382,14 +614,11 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, [cameraManagerOpen, user?.id]);
 
   useEffect(() => {
-    const onLiveStreams = (event) => setLiveStreams(Array.isArray(event.detail?.liveStreams) ? event.detail.liveStreams : []);
     const onLiveState = (event) => setLiveState(event.detail || null);
-    window.addEventListener('ican-community-live-streams', onLiveStreams);
     window.addEventListener('ican-community-live-state', onLiveState);
     const requestTimer = window.setTimeout(() => window.dispatchEvent(new CustomEvent('ican-request-community-live-state')), 0);
     return () => {
       window.clearTimeout(requestTimer);
-      window.removeEventListener('ican-community-live-streams', onLiveStreams);
       window.removeEventListener('ican-community-live-state', onLiveState);
     };
   }, []);
@@ -452,8 +681,17 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, [cameraSources, liveState, liveStreams, loading, pitches, statuses]);
 
   useEffect(() => {
-    activeIndexRef.current = Math.min(activeIndex, Math.max(0, entries.length - 1));
+    const lastIndex = Math.max(0, entries.length - 1);
+    const clampedIndex = Math.min(activeIndex, lastIndex);
+    activeIndexRef.current = clampedIndex;
+    if (activeIndex !== clampedIndex) setActiveIndex(clampedIndex);
   }, [activeIndex, entries.length]);
+
+  useEffect(() => {
+    const lastIndex = Math.max(0, entries.length - 1);
+    const clampedIndex = Math.min(pitchinViewerIndex, lastIndex);
+    if (pitchinViewerIndex !== clampedIndex) setPitchinViewerIndex(clampedIndex);
+  }, [entries.length, pitchinViewerIndex]);
 
   useEffect(() => {
     if (liveState?.role !== 'broadcasting') return;
@@ -470,11 +708,25 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const tvTargetEntry = tvTargets.find((entry) => entry.id === tvTargetId) || activeEntry;
 
   const openPitchinViewer = useCallback((index = activeIndex) => {
+    setCameraGridMode(false);
     const startIndex = Math.max(0, Math.min(entries.length - 1, index));
     pitchinViewerStartIndexRef.current = startIndex;
     setPitchinViewerIndex(startIndex);
     setPitchinViewerOpen(true);
   }, [activeIndex, entries.length]);
+
+  const openCameraWall = useCallback((cameraId = '') => {
+    setCameraGridMode(true);
+    setPitchinViewerOpen(false);
+    setFocusedCameraId(cameraId);
+    setCameraWallGrid(!cameraId);
+    setCameraWallOpen(true);
+  }, []);
+
+  const closeCameraWall = useCallback(() => {
+    setCameraWallOpen(false);
+    setFocusedCameraId('');
+  }, []);
 
   const movePitchinViewerTo = useCallback((index) => {
     const node = pitchinViewerFeedRef.current;
@@ -519,14 +771,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, [pitchinViewerOpen, pitchinViewerIndex, movePitchinViewerTo]);
 
   useEffect(() => {
-    if (activeEntry?.type === 'community-live' && activeEntry.streamId) {
+    if (!cameraGridMode && activeEntry?.type === 'community-live' && activeEntry.streamId) {
       window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
         detail: { action: 'watch', streamId: activeEntry.streamId, scope: activeEntry.scope || liveState?.scope || 'community' },
       }));
     } else if (liveState?.role === 'watching') {
       window.dispatchEvent(new CustomEvent('ican-close-community-live-inline'));
     }
-  }, [activeEntry?.id, activeEntry?.streamId, activeEntry?.type, liveState?.role]);
+  }, [activeEntry?.id, activeEntry?.streamId, activeEntry?.type, cameraGridMode, liveState?.role]);
 
   const onScrollFeed = useCallback(() => {
     const node = feedRef.current;
@@ -580,8 +832,10 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       try {
         const publisherToken = createPhoneCameraPublisherToken();
         const liveScope = await phoneCameraScopeFromToken(publisherToken);
-        const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: 'phone-live', publisherToken, liveScope }];
+        const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: 'phone-live', publisherToken, liveScope, recordingAllowed: true }];
         setCameraSources(next);
+        setShareCameraIds((ids) => [...ids, id]);
+        setCameraGridMode(true);
         saveCameraSources(userId, next);
         setSelectedPhonePairId(id);
         setCameraName('');
@@ -592,8 +846,10 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       }
     }
     if (!safeHttpsUrl(cameraUrl.trim())) return setCameraError('Enter the HTTPS browser-viewer URL from your CCTV/NVR gateway. RTSP/ONVIF admin URLs cannot play directly in a browser.');
-    const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: cameraInputType === 'internet' ? 'internet' : 'network', playbackMode: cameraPlaybackMode, url: cameraUrl.trim() }];
+    const next = [...cameraSources, { id, name: cameraName.trim(), sourceType: cameraInputType === 'internet' ? 'internet' : 'network', playbackMode: cameraPlaybackMode, url: cameraUrl.trim(), recordingAllowed: true }];
     setCameraSources(next);
+    setShareCameraIds((ids) => [...ids, id]);
+    setCameraGridMode(true);
     saveCameraSources(userId, next);
     setCameraName('');
     setCameraUrl('');
@@ -603,8 +859,18 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const removeCamera = (id) => {
     const next = cameraSources.filter((camera) => camera.id !== id);
     setCameraSources(next);
+    setShareCameraIds((ids) => ids.filter((cameraId) => cameraId !== id));
+    if (next.length === 0) setCameraGridMode(false);
+    if (focusedCameraId === id) closeCameraWall();
     saveCameraSources(userId, next);
     if (selectedPhonePairId === id) setSelectedPhonePairId('');
+  };
+
+  const toggleCameraRecordingPermission = (id) => {
+    const currentlyAllowed = cameraSources.find((camera) => camera.id === id)?.recordingAllowed !== false;
+    const next = cameraSources.map((camera) => camera.id === id ? { ...camera, recordingAllowed: !currentlyAllowed } : camera);
+    setCameraSources(next);
+    saveCameraSources(userId, next);
   };
 
   const replacePhonePublisherPairing = async (camera) => {
@@ -630,9 +896,12 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     event.preventDefault();
     setShareError('');
     setCreatedShareUrl('');
+    setCreatedSharePin('');
     if (!user?.id) return setShareError('Sign in to create a camera share link.');
     if (cameraSources.length === 0) return setShareError('Add at least one camera before sharing a layout.');
-    if (shareVisibility === 'password' && sharePassword.length < 8) return setShareError('Use a password with at least 8 characters.');
+    const camerasToShare = cameraSources.filter((camera) => shareCameraIds.includes(camera.id));
+    if (camerasToShare.length === 0) return setShareError('Select at least one camera to share.');
+    if (shareVisibility === 'password' && !/^\d{8,12}$/.test(sharePassword)) return setShareError('Use an 8 to 12 digit PIN for this camera link.');
     setShareBusy(true);
     const result = await createCameraSharePage({
       title: shareTitle.trim() || 'Camera view',
@@ -640,10 +909,11 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       visibility: shareVisibility,
       password: shareVisibility === 'password' ? sharePassword : null,
       expiresAt: shareExpiryTimestamp(),
-      cameraSources: cameraSources.map((camera) => ({
+      cameraSources: camerasToShare.map((camera) => ({
         id: camera.id,
         name: camera.name,
         source_type: camera.sourceType === 'phone-live' ? 'phone-live' : 'network',
+        recording_allowed: camera.recordingAllowed !== false,
         ...(camera.url ? { url: camera.url } : {}),
         ...(camera.sourceType === 'phone-live' && camera.liveScope ? { live_scope: camera.liveScope } : {}),
         ...(camera.sourceType !== 'phone-live' ? { playback_mode: camera.playbackMode === 'iframe' ? 'iframe' : 'video' } : {}),
@@ -656,6 +926,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     }
     const url = `${window.location.origin}/camera-share/${result.data.share_token}`;
     setCreatedShareUrl(url);
+    setCreatedSharePin(shareVisibility === 'password' ? sharePassword : '');
     setSharePassword('');
     const refreshed = await listCameraSharePages();
     if (refreshed.success) setShareLinks(refreshed.data || []);
@@ -931,19 +1202,29 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <PlayCircle className={`${sideBySide ? 'hidden min-[440px]:block' : 'block'} h-4 w-4 flex-shrink-0 text-pink-400`} />
           <h2 className={`min-w-0 flex-1 truncate font-bold uppercase tracking-wider ${sideBySide ? 'text-[9px] sm:text-[10px]' : 'text-[10px] sm:text-[11px]'}`} style={{ color: 'var(--color-textSecondary)' }}>
-            Pitchin{sideBySide && <span className="hidden min-[440px]:inline"> · For You</span>}{!sideBySide && ' · For You'}
+            {cameraGridMode && cameraSources.length > 0 ? 'Live cameras' : <>Pitchin{sideBySide && <span className="hidden min-[440px]:inline"> · For You</span>}{!sideBySide && ' · For You'}</>}
           </h2>
           <span className={`${sideBySide ? 'hidden min-[440px]:inline-flex' : 'inline-flex'} h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-400`} title="Autoplay feed" />
           {liveStreams.length > 0 && <span className="inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[8px] font-bold text-rose-200"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />{liveStreams.length} LIVE</span>}
         </div>
         <div className="flex flex-shrink-0 items-center gap-0.5">
           {user?.id && liveState?.role !== 'broadcasting' && <button type="button" onClick={openCommunityLive} className={`inline-flex items-center justify-center gap-1 rounded-full bg-rose-500/15 text-[9px] font-bold text-rose-200 hover:bg-rose-500/25 ${sideBySide ? 'h-7 w-7 px-0 min-[440px]:h-auto min-[440px]:w-auto min-[440px]:px-2 min-[440px]:py-1' : 'px-2 py-1'}`} title="Go live publicly or invite viewers" aria-label="Go live publicly or invite viewers"><Radio className="h-3.5 w-3.5" /><span className={sideBySide ? 'hidden min-[440px]:inline' : 'inline'}>Live</span></button>}
+          {cameraSources.length > 0 && <button type="button" onClick={() => { setCameraGridMode((isGrid) => !isGrid); setCameraWallOpen(false); setPitchinViewerOpen(false); }} className={`inline-flex items-center justify-center gap-1 rounded-full bg-cyan-400/10 text-[9px] font-bold text-cyan-100 hover:bg-cyan-400/20 ${sideBySide ? 'h-7 w-7 px-0 min-[440px]:h-auto min-[440px]:w-auto min-[440px]:px-2 min-[440px]:py-1' : 'px-2 py-1'}`} title={cameraGridMode ? 'Show the Pitchin feed' : 'Show all live cameras'} aria-label={cameraGridMode ? 'Show Pitchin feed' : 'Show live camera grid'}>
+            {cameraGridMode ? <PlayCircle className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}<span className={sideBySide ? 'hidden min-[440px]:inline' : 'inline'}>{cameraGridMode ? 'For You' : 'Grid'}</span>
+          </button>}
+          {cameraGridMode && cameraSources.length > 0 && <button type="button" onClick={() => openCameraWall()} className={`flex items-center justify-center rounded-full text-cyan-100/90 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Open camera grid full screen" aria-label="Open camera grid full screen"><Maximize2 className="h-4 w-4" /></button>}
           <button type="button" onClick={openTvPrompt} className={`flex items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Choose phone or TV" aria-label="Choose where to watch"><Monitor className="h-4 w-4" /></button>
           <button type="button" onClick={() => { connectAfterShareRef.current = false; setCameraManagerOpen(true); }} className={`items-center justify-center gap-1 rounded-full text-[10px] font-semibold text-cyan-200 hover:bg-white/10 ${sideBySide ? 'flex h-7 w-7 px-0 min-[420px]:h-auto min-[420px]:w-auto min-[420px]:px-2 min-[420px]:py-1' : 'inline-flex px-2 py-1'}`} aria-label="Manage cameras">
             <Camera className="h-3.5 w-3.5" /> <span className={sideBySide ? 'hidden min-[420px]:inline' : 'hidden min-[360px]:inline'}>Cameras</span>{cameraSources.length > 0 && <span className={`${sideBySide ? 'hidden min-[420px]:inline' : 'inline'} tabular-nums`}>{cameraSources.length}</span>}
           </button>
         </div>
       </div>
+
+      {liveState?.role === 'idle' && liveState?.error && <div role="alert" className="mx-2 mb-2 flex items-start justify-between gap-2 rounded-lg border border-rose-300/20 bg-rose-950/80 px-3 py-2 text-[10px] text-rose-100 sm:mx-4">
+        <span>{liveState.error}</span>
+        <button type="button" onClick={() => window.dispatchEvent(new Event('ican-retry-community-live-discovery'))} className="flex-shrink-0 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15">Retry</button>
+        <button type="button" onClick={() => setLiveState((current) => current ? { ...current, error: '' } : current)} className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-white/10" aria-label="Dismiss live error"><X className="h-3 w-3" /></button>
+      </div>}
 
       <div className="relative">
         <div
@@ -957,7 +1238,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
             <div key={entry.id} className="relative h-full w-full snap-start">
               <FeedEntry
                 entry={entry}
-                active={index === activeIndex && !pitchinViewerOpen}
+                active={index === activeIndex && !pitchinViewerOpen && !cameraGridMode}
                 muted={muted}
                 soundBlocked={index === activeIndex && autoplaySoundBlocked}
                 sideBySide={sideBySide}
@@ -986,9 +1267,45 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
           ))}
         </div>
 
+        {cameraGridMode && cameraSources.length > 0 && !cameraWallOpen && <div data-camera-grid-scroll="true" className="absolute inset-0 z-30 overflow-y-auto overscroll-contain bg-slate-950/95 p-2" aria-label="Live camera grid" style={{ scrollbarWidth: 'thin' }}>
+          <div className={`grid items-start gap-2 sm:gap-3 ${cameraSources.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
+            {cameraSources.map((camera) => <CameraGridTile key={`dashboard:${camera.id}`} camera={camera} active onOpenWide={openCameraWall} />)}
+          </div>
+        </div>}
+
       </div>
 
       {recordingError && <p className="px-3 py-1.5 text-[10px] text-amber-200">{recordingError}</p>}
+
+      {cameraWallOpen && cameraSources.length > 0 && createPortal((
+        <div role="dialog" aria-modal="true" aria-label="Live camera wall" className="fixed inset-0 z-[1400] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white">
+          <header className="flex min-h-12 flex-shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:px-5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Camera className="h-4 w-4 flex-shrink-0 text-cyan-300" />
+              <span className="truncate text-[11px] font-bold uppercase tracking-[0.16em] text-slate-200">{cameraWallGrid ? `Camera grid · ${cameraSources.length}` : (cameraSources.find((camera) => camera.id === focusedCameraId)?.name || 'Live camera')}</span>
+            </div>
+            <div className="flex flex-shrink-0 items-center gap-1.5">
+              {!cameraWallGrid && <>
+                <select value={cameraSources.some((camera) => camera.id === focusedCameraId) ? focusedCameraId : cameraSources[0].id} onChange={(event) => setFocusedCameraId(event.target.value)} className="max-w-[40vw] rounded-lg border border-white/10 bg-slate-900 px-2 py-2 text-[10px] font-semibold text-white outline-none focus:border-cyan-300/50" aria-label="Choose camera">
+                  {cameraSources.map((camera) => <option key={camera.id} value={camera.id}>{camera.name}</option>)}
+                </select>
+                <button type="button" onClick={() => { setCameraWallGrid(true); setFocusedCameraId(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-cyan-400/15 px-3 text-[10px] font-bold text-cyan-100 hover:bg-cyan-400/25" aria-label="Show all cameras in grid"><LayoutGrid className="h-4 w-4" /><span>Grid</span></button>
+              </>}
+              <button type="button" onClick={closeCameraWall} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" aria-label="Close camera view"><X className="h-4 w-4" /></button>
+            </div>
+          </header>
+          {cameraWallGrid ? (
+            <section data-camera-grid-scroll="true" aria-label="All live camera feeds" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5">
+              <div className={`mx-auto grid items-start gap-3 sm:gap-4 ${cameraSources.length === 1 ? 'max-w-[1200px] grid-cols-1' : 'max-w-[1800px] grid-cols-1 sm:grid-cols-2 xl:grid-cols-3'}`}>
+                {cameraSources.map((camera) => <CameraGridTile key={`wall-grid:${camera.id}`} camera={camera} active onOpenWide={(id) => { setFocusedCameraId(id); setCameraWallGrid(false); }} />)}
+              </div>
+            </section>
+          ) : (() => {
+            const selectedCamera = cameraSources.find((camera) => camera.id === focusedCameraId) || cameraSources[0];
+            return <div className="min-h-0 flex-1"><CameraGridTile key={`wall-wide:${selectedCamera.id}`} camera={selectedCamera} active wide onOpenWide={() => {}} /></div>;
+          })()}
+        </div>
+      ), document.body)}
 
       {pitchinViewerOpen && createPortal((
         <div role="dialog" aria-modal="true" aria-label="Pitchin video feed" className="fixed inset-0 z-[1300] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white">
@@ -1099,10 +1416,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                     {isPhone && <button type="button" onClick={() => setSelectedPhonePairId(selectedPhonePairId === camera.id ? '' : camera.id)} className="rounded-md px-2 py-1.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-400/10">{selectedPhonePairId === camera.id ? 'Hide QR' : 'Pair phone'}</button>}
                     <button type="button" onClick={() => removeCamera(camera.id)} className="rounded-md p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300" aria-label={`Remove ${camera.name}`}><Trash2 className="h-4 w-4" /></button>
                   </div>
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
+                    <span className="text-[9px] text-slate-500">New share pages</span>
+                    <button type="button" onClick={() => toggleCameraRecordingPermission(camera.id)} aria-pressed={camera.recordingAllowed !== false} className={`rounded-md px-2 py-1 text-[10px] font-semibold ${camera.recordingAllowed === false ? 'bg-amber-300/10 text-amber-200' : 'bg-emerald-300/10 text-emerald-200'}`}>
+                      {camera.recordingAllowed === false ? 'Recording off' : 'Can record locally'}
+                    </button>
+                  </div>
                   {isPhone && selectedPhonePairId === camera.id && <div className="mt-3 flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-black/25 p-3 text-center">
                     <QRCodeSVG value={publisherUrl} size={156} level="M" bgColor="#ffffff" fgColor="#080b14" />
                     <p className="text-xs font-semibold text-white">Scan with the camera phone</p>
-                    <p className="max-w-xs text-[10px] leading-relaxed text-slate-500">Anyone with this QR can open the publisher page and start {camera.name}. Keep it private. The publisher key is not included in viewer-share links.</p>
+                    <p className="max-w-xs text-[10px] leading-relaxed text-slate-500">This QR lets a phone publish {camera.name}. Keep it private. To give a distant viewer access, create a PIN-protected viewer QR below.</p>
                     <button type="button" onClick={() => replacePhonePublisherPairing(camera)} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-amber-100 hover:bg-white/5">Create replacement QR</button>
                     <p className="max-w-xs text-[9px] leading-relaxed text-amber-100/70">This does not disable an older QR or revoke old viewer links. Revoke previous share pages below, then create a new share page for this pairing.</p>
                   </div>}
@@ -1114,7 +1437,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                 <Share2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-cyan-300" />
                 <div>
                   <h4 className="text-sm font-bold text-white">Share this camera view</h4>
-                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or password-protected page in grid or swipe layout. Phone publisher keys are never shared; authorized viewers receive the live stream address. No video is recorded by IcanEra. For strict publish/view separation, connect a secured network-camera gateway.</p>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or PIN-protected page in grid or swipe layout. The QR is for viewers; phone publisher keys are never shared. Choose which feeds viewers may record locally. IcanEra does not upload or retain recordings.</p>
                 </div>
               </div>
               <form onSubmit={createShareLink} className="space-y-3">
@@ -1130,16 +1453,29 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                 </div>
 
                 <div>
+                  <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Cameras on this link</p>
+                  <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/20 p-2">
+                    {cameraSources.map((camera) => <label key={`share-camera:${camera.id}`} className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-white/[0.04]">
+                      <input type="checkbox" checked={shareCameraIds.includes(camera.id)} onChange={(event) => setShareCameraIds((ids) => event.target.checked ? [...new Set([...ids, camera.id])] : ids.filter((id) => id !== camera.id))} className="h-4 w-4 accent-cyan-400" />
+                      <Camera className="h-3.5 w-3.5 flex-shrink-0 text-cyan-300" />
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">{camera.name}</span>
+                      <span className={`flex-shrink-0 text-[9px] ${camera.recordingAllowed === false ? 'text-amber-200' : 'text-emerald-200'}`}>{camera.recordingAllowed === false ? 'Record off' : 'Record on'}</span>
+                    </label>)}
+                  </div>
+                  <p className="mt-1 text-[9px] leading-relaxed text-slate-500">Recording access is set per feed for this new link. Recreate existing links to apply changes. Viewers save allowed feeds to their own device.</p>
+                </div>
+
+                <div>
                   <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Who can open this link?</p>
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => setShareVisibility('password')} className={`min-h-10 rounded-lg border px-2 text-[11px] font-semibold ${shareVisibility === 'password' ? 'border-amber-300/40 bg-amber-300/10 text-amber-100' : 'border-white/10 text-slate-400'}`}>Password protected</button>
+                    <button type="button" onClick={() => setShareVisibility('password')} className={`min-h-10 rounded-lg border px-2 text-[11px] font-semibold ${shareVisibility === 'password' ? 'border-amber-300/40 bg-amber-300/10 text-amber-100' : 'border-white/10 text-slate-400'}`}>PIN protected</button>
                     <button type="button" onClick={() => setShareVisibility('public')} className={`min-h-10 rounded-lg border px-2 text-[11px] font-semibold ${shareVisibility === 'public' ? 'border-emerald-300/40 bg-emerald-300/10 text-emerald-100' : 'border-white/10 text-slate-400'}`}>Anyone with link</button>
                   </div>
                 </div>
                 {shareVisibility === 'password' && (
                   <div>
-                    <label className="mb-1.5 block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-password">Viewer password</label>
-                    <input id="ican-camera-share-password" type="password" autoComplete="new-password" value={sharePassword} onChange={(event) => setSharePassword(event.target.value)} minLength={8} maxLength={128} placeholder="At least 8 characters" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
+                    <label className="mb-1.5 block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-password">8 to 12 digit viewer PIN</label>
+                    <input id="ican-camera-share-password" type="password" inputMode="numeric" autoComplete="new-password" value={sharePassword} onChange={(event) => setSharePassword(event.target.value.replace(/\D/g, '').slice(0, 12))} minLength={8} maxLength={12} pattern="[0-9]{8,12}" placeholder="Enter an 8 to 12 digit PIN" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
                   </div>
                 )}
 
@@ -1161,14 +1497,22 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
 
               {createdShareUrl && (
                 <div className="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] p-2.5">
-                  <p className="mb-1.5 text-[10px] font-semibold text-emerald-200">Camera page link ready</p>
-                  <input readOnly value={createdShareUrl} onFocus={(event) => event.target.select()} className="w-full rounded-md border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-white outline-none" aria-label="Camera share link" />
+                  <div className="flex flex-col items-center gap-3 min-[420px]:flex-row">
+                    <QRCodeSVG value={createdShareUrl} size={156} level="M" bgColor="#ffffff" fgColor="#080b14" className="h-40 w-40 flex-shrink-0 rounded-lg bg-white p-1" aria-label="Camera viewer QR code" />
+                    <div className="min-w-0 flex-1">
+                      <p className="mb-1.5 text-[10px] font-semibold text-emerald-200">Camera QR ready to share</p>
+                      <input readOnly value={createdShareUrl} onFocus={(event) => event.target.select()} className="w-full rounded-md border border-white/10 bg-black/30 px-2.5 py-2 text-[10px] text-white outline-none" aria-label="Camera share link" />
+                      {createdSharePin && <label className="mt-2 block text-[9px] font-semibold text-amber-200">Send this viewer PIN separately
+                        <input readOnly value={createdSharePin} onFocus={(event) => event.target.select()} className="mt-1 w-full rounded-md border border-amber-300/20 bg-black/30 px-2.5 py-2 text-sm font-bold tracking-[0.2em] text-amber-100 outline-none" aria-label="Viewer PIN" />
+                      </label>}
+                    </div>
+                  </div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <button type="button" onClick={() => copyShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white hover:bg-white/15">{copiedShareUrl ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}{copiedShareUrl ? 'Copied' : 'Copy link'}</button>
                     <button type="button" onClick={() => presentShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-cyan-400/15 px-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20"><Radio className="h-3.5 w-3.5" /> Watch on TV</button>
                   </div>
                   {presentationMessage && <p role="status" className="mt-2 text-[10px] leading-relaxed text-slate-300">{presentationMessage}</p>}
-                  {shareVisibility === 'password' && <p className="mt-2 text-[10px] text-amber-200">Give the password to the viewer separately. A password-protected link needs its password on the TV.</p>}
+                  {shareVisibility === 'password' && <p className="mt-2 text-[10px] text-amber-200">The QR opens the PIN gate. Send the PIN separately to the distant viewer.</p>}
                 </div>
               )}
 
@@ -1182,7 +1526,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                     return (
                       <div key={share.id} className={`rounded-lg border p-2.5 ${inactive ? 'border-white/5 opacity-55' : 'border-white/10 bg-black/15'}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-white">{share.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{share.visibility === 'password' ? 'Password protected' : 'Anyone with link'} · {share.layout === 'grid' ? 'Grid' : 'Swipe'} · {share.view_count || 0} views</p></div>
+                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-white">{share.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{share.visibility === 'password' ? 'PIN or password protected' : 'Anyone with link'} · {share.layout === 'grid' ? 'Grid' : 'Swipe'} · {share.view_count || 0} views</p></div>
                           <span className={`flex-shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${share.revoked_at ? 'bg-slate-700 text-slate-300' : expired ? 'bg-amber-500/10 text-amber-200' : 'bg-emerald-500/10 text-emerald-200'}`}>{share.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'}</span>
                         </div>
                         <p className="mt-1 truncate text-[10px] text-slate-500">{share.expires_at ? `Expires ${new Date(share.expires_at).toLocaleString()}` : 'No expiry'}</p>

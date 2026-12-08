@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Clock3, ExternalLink, LayoutGrid, LockKeyhole, Radio, ScrollText, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Clock3, ExternalLink, LayoutGrid, LockKeyhole, Radio, Save, ScrollText, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { getCameraShareAccess, verifyCameraSharePassword } from '../services/cameraShareService';
 import useCommunityLive from '../hooks/useCommunityLive';
 
@@ -12,10 +12,14 @@ const expirationLabel = (value) => {
 const PublicCameraTile = ({ camera, scrollLayout = false }) => {
   const cardRef = useRef(null);
   const videoRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recordedChunksRef = useRef([]);
   const viewerIdRef = useRef(`shared-camera-viewer-${Math.random().toString(36).slice(2, 12)}`);
   const attemptedStreamRef = useRef('');
   const [visible, setVisible] = useState(false);
-  const [muted, setMuted] = useState(() => !scrollLayout);
+  const [muted, setMuted] = useState(true);
+  const [recording, setRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState('');
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [error, setError] = useState(false);
   const isPhoneCamera = camera.source_type === 'phone-live' || camera.sourceType === 'phone-live';
@@ -48,13 +52,21 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
       attemptedStreamRef.current = '';
       return;
     }
+    const streams = [...phoneLive.liveStreams].sort((a, b) => new Date(a.startedAt || 0) - new Date(b.startedAt || 0));
+    const stream = streams[streams.length - 1];
+    if (phoneLive.role === 'watching') {
+      if (stream?.streamId && phoneLive.activeStream?.streamId !== stream.streamId) {
+        attemptedStreamRef.current = '';
+        phoneLive.stopWatching();
+      }
+      return;
+    }
     if (phoneLive.role !== 'idle') return;
-    const stream = phoneLive.liveStreams[0];
-    if (phoneLive.liveStreams.length === 1 && stream?.streamId && attemptedStreamRef.current !== stream.streamId) {
+    if (stream?.streamId && attemptedStreamRef.current !== stream.streamId) {
       attemptedStreamRef.current = stream.streamId;
       phoneLive.watch(stream.streamId);
     }
-  }, [visible, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.stopWatching, phoneLive.watch]);
+  }, [visible, isPhoneCamera, phoneLive.liveStreams, phoneLive.role, phoneLive.activeStream?.streamId, phoneLive.stopWatching, phoneLive.watch]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -85,7 +97,7 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
     const nextMuted = !muted;
     setMuted(nextMuted);
     setSoundBlocked(false);
-    if (videoRef.current && !isPhoneCamera) {
+    if (videoRef.current) {
       videoRef.current.muted = nextMuted;
       if (!nextMuted) {
         videoRef.current.play()?.catch?.((playbackError) => {
@@ -98,6 +110,54 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
     }
   };
 
+  const recordingAllowed = camera.recording_allowed === true || camera.recordingAllowed === true;
+  const isEmbed = camera.playback_mode === 'iframe' || camera.playbackMode === 'iframe';
+  const toggleLocalRecording = () => {
+    setRecordingError('');
+    if (recording && recorderRef.current?.state === 'recording') {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    const video = videoRef.current;
+    const captureStream = video?.captureStream || video?.webkitCaptureStream;
+    if (!window.MediaRecorder || (isPhoneCamera ? !phoneLive.remoteStream : !captureStream)) {
+      setRecordingError('This browser cannot record the active feed locally.');
+      return;
+    }
+    try {
+      const stream = isPhoneCamera ? phoneLive.remoteStream : captureStream.call(video);
+      const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const extension = mimeType?.includes('mp4') ? 'mp4' : 'webm';
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data?.size) recordedChunksRef.current.push(event.data); };
+      recorder.onerror = () => { setRecording(false); setRecordingError('The browser could not record this feed.'); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || mimeType || 'video/webm' });
+        recordedChunksRef.current = [];
+        if (!blob.size) return;
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = `${(camera.name || 'icanera-camera').replace(/[^a-z0-9_-]+/gi, '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch (error) {
+      setRecordingError(error?.message || 'Could not start a local recording.');
+    }
+  };
+
+  useEffect(() => () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  }, []);
+
   return (
     <article ref={cardRef} tabIndex={0} data-camera-tile="true" className={`relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 ${scrollLayout ? 'h-full min-h-[340px] snap-start' : 'aspect-video'}`}>
       {(camera.playback_mode === 'iframe' || camera.playbackMode === 'iframe') && !error ? (
@@ -107,7 +167,7 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
           ref={videoRef}
           src={!isPhoneCamera && visible ? camera.url : undefined}
           autoPlay
-          muted={isPhoneCamera ? true : muted}
+          muted={muted}
           playsInline
           loop
           preload={visible ? 'metadata' : 'none'}
@@ -135,11 +195,15 @@ const PublicCameraTile = ({ camera, scrollLayout = false }) => {
         </span>
         <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white ${isPhoneCamera && !phoneLive.remoteStream ? 'bg-slate-700/90' : 'bg-red-600/90'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> {isPhoneCamera && !phoneLive.remoteStream ? 'Waiting' : 'Live'}</span>
       </div>
-      {!error && !isPhoneCamera && camera.playback_mode !== 'iframe' && camera.playbackMode !== 'iframe' && (
+      {!error && !isEmbed && (
         <button type="button" onClick={toggleSound} className={`absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur ${soundBlocked ? 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(252,211,77,.6)]' : ''}`} aria-label={soundBlocked ? `Autoplay is muted; turn on sound for ${camera.name}` : muted ? `Turn on sound for ${camera.name}` : `Mute ${camera.name}`} title={soundBlocked ? 'Tap to enable sound after autoplay was blocked' : muted ? 'Turn sound on' : 'Mute'}>
           {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
       )}
+      {recordingAllowed && !isEmbed && <button type="button" onClick={toggleLocalRecording} disabled={!visible || (isPhoneCamera && !phoneLive.remoteStream)} className={`absolute bottom-3 right-14 inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 text-[10px] font-bold text-white backdrop-blur disabled:cursor-not-allowed disabled:opacity-40 ${recording ? 'bg-rose-600/90' : 'bg-black/60 hover:bg-black/80'}`} aria-label={recording ? `Stop and save ${camera.name} locally` : `Record ${camera.name} locally`}>
+        <Save className="h-3.5 w-3.5" />{recording ? 'Stop & save' : 'Record locally'}
+      </button>}
+      {recordingError && <p role="status" className="absolute bottom-14 right-3 max-w-[80%] rounded-lg bg-black/80 px-2.5 py-1.5 text-[9px] text-amber-200">{recordingError}</p>}
     </article>
   );
 };
@@ -233,11 +297,11 @@ const PublicCameraSharePage = ({ shareToken }) => {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-300"><LockKeyhole className="h-7 w-7" /></div>
           <p className="mt-5 text-center text-[11px] font-bold uppercase tracking-[0.2em] text-cyan-300">Private camera view</p>
           <h1 className="mt-2 text-center text-2xl font-bold">{page?.title || 'Camera view'}</h1>
-          <p className="mt-2 text-center text-sm text-slate-400">Enter the password provided by the owner to view these live feeds.</p>
+          <p className="mt-2 text-center text-sm text-slate-400">Enter the PIN provided separately by the owner to view these live feeds.</p>
           {formattedExpiry && <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-slate-500"><Clock3 className="h-3.5 w-3.5" /> Link expires {formattedExpiry}</p>}
           <form onSubmit={submitPassword} className="mt-6 space-y-3">
-            <label className="sr-only" htmlFor="camera-share-password">Password</label>
-            <input id="camera-share-password" autoComplete="current-password" type="password" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Camera view password" disabled={Boolean(isExpired) || verifying} className="w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60 disabled:opacity-50" />
+            <label className="sr-only" htmlFor="camera-share-password">Camera PIN</label>
+            <input id="camera-share-password" autoComplete="current-password" type="password" inputMode="numeric" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Camera view PIN" disabled={Boolean(isExpired) || verifying} className="w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60 disabled:opacity-50" />
             {passwordError && <p role="alert" className="text-sm text-rose-300">{passwordError}</p>}
             {isExpired && <p role="status" className="text-sm text-amber-200">Try again after {expirationLabel(lockedUntil)}.</p>}
             <button type="submit" disabled={Boolean(isExpired) || verifying || !password} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-wait disabled:opacity-50">{verifying ? 'Checking…' : 'Unlock camera view'}</button>
@@ -286,7 +350,7 @@ const PublicCameraSharePage = ({ shareToken }) => {
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300"><Radio className="h-3.5 w-3.5" /> Live camera view</p>
             <h1 className="mt-0.5 truncate text-base font-bold sm:text-xl">{page.title || 'Camera view'}</h1>
-            <p className="mt-0.5 text-[9px] text-slate-500 sm:text-[10px]">Use the TV remote arrows to move between feeds.</p>
+            <p className="mt-0.5 text-[9px] text-slate-500 sm:text-[10px]">Use the speaker control for voice and TV remote arrows to move between feeds.</p>
           </div>
           <div className="flex flex-shrink-0 items-center gap-2 text-[10px] text-slate-400 sm:text-xs">
             <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5"><Camera className="h-3.5 w-3.5" /> {cameras.length}</span>
@@ -309,7 +373,7 @@ const PublicCameraSharePage = ({ shareToken }) => {
         </section>
       )}
 
-      <footer className="border-t border-white/10 px-4 py-4 text-center text-[10px] leading-relaxed text-slate-500">Live streams play in your browser. IcanEra does not record or store this video. Phone feeds need the publisher phone to stay open; network camera uptime, access controls, and any recording are managed by the owner’s NVR or gateway.</footer>
+      <footer className="border-t border-white/10 px-4 py-4 text-center text-[10px] leading-relaxed text-slate-500">Live streams play in your browser. When the owner allows it, use Record locally on an individual feed to download a clip to this device. IcanEra does not upload or retain those recordings.</footer>
     </main>
   );
 };
