@@ -1247,15 +1247,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
         <button type="button" onClick={() => setLiveState((current) => current ? { ...current, error: '' } : current)} className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-white/10" aria-label="Dismiss live error"><X className="h-3 w-3" /></button>
       </div>}
 
-      <DashboardUpdatesCard
-        compact
-        userId={user?.id}
-        onOpenViewer={onOpenStatus}
-        onOpenComposer={onOpenStatusComposer}
-        refreshToken={updatesRefreshToken}
-      />
-
       <div className="relative">
+        <DashboardUpdatesCard
+          compact
+          userId={user?.id}
+          onOpenViewer={onOpenStatus}
+          onOpenComposer={onOpenStatusComposer}
+          refreshToken={updatesRefreshToken}
+        />
         <div
           ref={feedRef}
           onScroll={onScrollFeed}
