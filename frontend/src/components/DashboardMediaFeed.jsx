@@ -948,6 +948,18 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     }
   };
 
+  const shareCameraLink = async (url) => {
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ url });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    await copyShareLink(url);
+  };
+
   const presentShareLink = async (url) => {
     setPresentationMessage('');
     try {
@@ -1500,15 +1512,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                   <div className="flex flex-col items-center gap-3 min-[420px]:flex-row">
                     <QRCodeSVG value={createdShareUrl} size={156} level="M" bgColor="#ffffff" fgColor="#080b14" className="h-40 w-40 flex-shrink-0 rounded-lg bg-white p-1" aria-label="Camera viewer QR code" />
                     <div className="min-w-0 flex-1">
-                      <p className="mb-1.5 text-[10px] font-semibold text-emerald-200">Camera QR ready to share</p>
+                      <p className="mb-1.5 text-[10px] font-semibold text-emerald-200">Scan or share this camera link</p>
                       <input readOnly value={createdShareUrl} onFocus={(event) => event.target.select()} className="w-full rounded-md border border-white/10 bg-black/30 px-2.5 py-2 text-[10px] text-white outline-none" aria-label="Camera share link" />
                       {createdSharePin && <label className="mt-2 block text-[9px] font-semibold text-amber-200">Send this viewer PIN separately
                         <input readOnly value={createdSharePin} onFocus={(event) => event.target.select()} className="mt-1 w-full rounded-md border border-amber-300/20 bg-black/30 px-2.5 py-2 text-sm font-bold tracking-[0.2em] text-amber-100 outline-none" aria-label="Viewer PIN" />
                       </label>}
                     </div>
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => copyShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white hover:bg-white/15">{copiedShareUrl ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}{copiedShareUrl ? 'Copied' : 'Copy link'}</button>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <button type="button" onClick={() => shareCameraLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-[10px] font-semibold text-white hover:bg-white/15"><Share2 className="h-3.5 w-3.5" />Share link</button>
+                    <button type="button" onClick={() => copyShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-[10px] font-semibold text-white hover:bg-white/15">{copiedShareUrl ? <Check className="h-3.5 w-3.5" /> : null}{copiedShareUrl ? 'Copied' : 'Copy link'}</button>
                     <button type="button" onClick={() => presentShareLink(createdShareUrl)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg bg-cyan-400/15 px-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20"><Radio className="h-3.5 w-3.5" /> Watch on TV</button>
                   </div>
                   {presentationMessage && <p role="status" className="mt-2 text-[10px] leading-relaxed text-slate-300">{presentationMessage}</p>}
