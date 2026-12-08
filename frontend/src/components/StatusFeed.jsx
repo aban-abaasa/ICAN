@@ -12,7 +12,7 @@ import StatusUpdateHint from './status/StatusUpdateHint';
 import useStatusUpdateHints from '../hooks/useStatusUpdateHints';
 import LoadingPage from './LoadingPage';
 
-export const StatusFeed = () => {
+export const StatusFeed = ({ initialStatusId = null }) => {
   const { user, profile } = useAuth();
   const [myStatuses, setMyStatuses] = useState([]);
   const [otherStatuses, setOtherStatuses] = useState([]);
@@ -39,6 +39,12 @@ export const StatusFeed = () => {
   useEffect(() => {
     loadStatuses();
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!initialStatusId || loading) return;
+    const target = [...myStatuses, ...otherStatuses].find((status) => String(status.id) === String(initialStatusId));
+    if (target) setSelectedStatus(target);
+  }, [initialStatusId, loading, myStatuses, otherStatuses]);
 
   const loadStatuses = async () => {
     try {
