@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ProductOfLink from '../ProductOfLink';
 import {
   X, ShieldCheck, Briefcase, Award, GraduationCap, FolderKanban, Rocket,
@@ -408,6 +409,7 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
   const [notFound, setNotFound] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [lightbox, setLightbox] = useState(null);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
 
   const handle = handleProp || window.location.pathname.replace(/^\/portfolio\//, '').replace(/\/$/, '');
 
@@ -433,6 +435,10 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handle]);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [data?.profile?.avatar_url]);
 
   // Lets a visitor ring the professional straight from their public page,
   // reusing the same `community:<authId>` room convention ChatWidget's
@@ -557,11 +563,12 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
             <header className="rz-card animate-fadeInDown">
               <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6 text-center sm:text-left">
                 <div className="flex-shrink-0 rz-ring">
-                  {data.profile.avatar_url ? (
+                  {data.profile.avatar_url && !avatarLoadFailed ? (
                     <img
                       src={data.profile.avatar_url}
                       alt={data.profile.full_name}
                       className="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border-2 border-[color:rgb(var(--rz-rgb)/0.70)] shadow-xl cursor-pointer"
+                      onError={() => setAvatarLoadFailed(true)}
                       onClick={() => setLightbox({ src: data.profile.avatar_url, alt: data.profile.full_name })}
                     />
                   ) : (
@@ -919,5 +926,5 @@ export default function PublicPortfolioPage({ handle: handleProp, onClose }) {
 
   if (!isOverlay) return content;
 
-  return <div className="fixed inset-0 z-50 overflow-y-auto">{content}</div>;
+  return createPortal(<div className="fixed inset-0 z-50 overflow-y-auto">{content}</div>, document.body);
 }

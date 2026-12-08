@@ -6,6 +6,7 @@
 
 import { supabase } from '../lib/supabase/client';
 import { getUserStatuses } from './statusService';
+import { resolveMediaValue } from './r2StorageService';
 
 // ─── Own portfolio (authenticated) ─────────────────────────────────────────
 
@@ -501,7 +502,8 @@ export async function getPublicPortfolio(handle) {
   if (profileError) throw profileError;
   if (!profile) return null;
 
-  const [portfolio, items, ratingSummary, ratings, references, statusesResult] = await Promise.all([
+  const [avatarUrl, portfolio, items, ratingSummary, ratings, references, statusesResult] = await Promise.all([
+    resolveMediaValue(profile.avatar_url),
     supabase.from('user_portfolios').select('*').eq('user_id', profile.id).eq('is_public', true).maybeSingle().then((r) => r.data),
     supabase
       .from('user_portfolio_items')
@@ -527,7 +529,7 @@ export async function getPublicPortfolio(handle) {
   ]);
 
   return {
-    profile,
+    profile: { ...profile, avatar_url: avatarUrl },
     portfolio: portfolio || null,
     items: items || [],
     ratingSummary,
