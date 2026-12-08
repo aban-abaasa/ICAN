@@ -48,6 +48,7 @@ export default function DashboardTransactionLedger({
   expanded,
   onToggle,
   headerStyle,
+  hideHeader = false,
   formatCurrency,
   businessNames,
   truth,
@@ -127,17 +128,21 @@ export default function DashboardTransactionLedger({
 
   return (
     <section className="dl" aria-label={`${periodLabel} transactions`}>
-      <button type="button" className="dl-head" aria-expanded={expanded} onClick={onToggle} style={headerStyle}>
-        <span className="dl-head-main">
-          <span className="dl-eyebrow">Transaction ledger</span>
-          <span className="dl-title">
-            {periodLabel} Transactions
-            {sorted.length > 0 && <span className="dl-count">{sorted.length}</span>}
-          </span>
-        </span>
-        <ChevronDown className={`dl-chevron w-5 h-5 ${expanded ? 'is-open' : ''}`} aria-hidden="true" />
-      </button>
-      <div className="dl-rule" aria-hidden="true" />
+      {!hideHeader && (
+        <>
+          <button type="button" className="dl-head" aria-expanded={expanded} onClick={onToggle} style={headerStyle}>
+            <span className="dl-head-main">
+              <span className="dl-eyebrow">Transaction ledger</span>
+              <span className="dl-title">
+                {periodLabel} Transactions
+                {sorted.length > 0 && <span className="dl-count">{sorted.length}</span>}
+              </span>
+            </span>
+            <ChevronDown className={`dl-chevron w-5 h-5 ${expanded ? 'is-open' : ''}`} aria-hidden="true" />
+          </button>
+          <div className="dl-rule" aria-hidden="true" />
+        </>
+      )}
 
       <div className="dl-tabs" role="tablist" aria-label="Period">
         {PERIODS.map((tab) => (
