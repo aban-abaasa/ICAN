@@ -7,7 +7,7 @@
 // JS chunk hashes the server no longer has) can outlive the deploy that
 // replaced them — the classic "works on a fresh browser, blank screen on a
 // phone that visited before the last deploy" PWA bug.
-const CACHE_NAME = 'ican-era-v4';
+const CACHE_NAME = 'ican-era-v5';
 const CACHE_URLS = [
   '/',
   '/index.html',

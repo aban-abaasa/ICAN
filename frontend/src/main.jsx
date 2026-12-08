@@ -192,14 +192,38 @@ class AppErrorBoundary extends React.Component {
     if (!this.state.error) return this.props.children;
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6 text-center">
-        <div>
+        <div className="w-full max-w-lg">
           <p className="text-slate-200 font-medium mb-3">Something went wrong loading IcanEra.</p>
+          <p role="alert" className="mb-5 break-words rounded-lg border border-white/10 bg-white/5 p-3 text-left text-xs text-slate-300">
+            {this.state.error?.message || 'The app hit an unexpected error while opening.'}
+          </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
+            className="mr-2 rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white"
           >
             Reload
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                if ('serviceWorker' in navigator) {
+                  const registrations = await navigator.serviceWorker.getRegistrations();
+                  await Promise.all(registrations.map((registration) => registration.unregister()));
+                }
+                if ('caches' in window) {
+                  const cacheNames = await caches.keys();
+                  await Promise.all(cacheNames.filter((name) => name.startsWith('ican-era-')).map((name) => caches.delete(name)));
+                }
+              } catch (error) {
+                console.warn('[App] Could not clear cached app files:', error);
+              }
+              window.location.reload();
+            }}
+            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
+          >
+            Refresh app files
           </button>
         </div>
       </div>

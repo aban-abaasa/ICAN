@@ -122,7 +122,9 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
 
   const markDecodedFrame = (event) => {
     const video = event.currentTarget;
-    if (video.videoWidth > 0 && video.videoHeight > 0 && (video.currentTime >= 0.2 || (video.duration > 0 && video.duration < 0.2))) {
+    // loadeddata can fire while the first frame is still at t=0. Requiring a
+    // later timeupdate left the dark loading cover over valid autoplay video.
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
       setVideoReady(true);
     }
   };
@@ -131,7 +133,7 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
     if (!active || !isVideo || videoReady || mediaError) return undefined;
     const timer = window.setTimeout(() => setPreviewTimedOut(true), 10000);
     return () => window.clearTimeout(timer);
-  }, [active, entry.id, isVideo, videoReady, mediaError]);
+  }, [active, entry.id, isVideo, videoReady, mediaError, videoRetry]);
 
   useEffect(() => {
     if (!active || entry.type === 'pitch' || entry.type === 'status-video' || entry.type === 'camera' || entry.type === 'community-live') return undefined;
@@ -144,44 +146,47 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
       {isEmbed && active && !mediaError ? (
         <iframe src={entry.url} title={`${displayName} live stream`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0" />
       ) : isVideo && !mediaError && (!isLive || liveStream) && (!isPhoneCamera || liveStream) ? (
-        <video
-          key={`${entry.id}:${videoRetry}`}
-          ref={(element) => {
-            videoRef.current = element;
-          }}
-          src={isLive || entry.type === 'camera' ? entry.url || undefined : entry.url}
-          poster={entry.poster || undefined}
-          crossOrigin={entry.type === 'camera' ? 'anonymous' : undefined}
-          autoPlay={active}
-          muted={isLive && liveState?.role === 'broadcasting' ? true : muted}
-          loop={entry.type === 'camera'}
-          playsInline
-          preload={active ? 'auto' : 'none'}
-          onLoadedMetadata={(event) => {
-            const video = event.currentTarget;
-            setPortraitVideo(video.videoHeight > video.videoWidth);
-          }}
-          onLoadedData={markDecodedFrame}
-          onPlaying={markDecodedFrame}
-          onTimeUpdate={markDecodedFrame}
-          onCanPlay={(event) => {
-            if (active && event.currentTarget.paused) {
-              event.currentTarget.play().catch(() => {});
-            }
-          }}
-          onError={(event) => {
-            const mediaError = event.currentTarget.error;
-            console.warn('[DashboardMediaFeed] Video playback failed', {
-              type: entry.type,
-              code: mediaError?.code,
-              message: mediaError?.message,
-            });
-            setMediaError(true);
-          }}
-          onEnded={entry.type === 'pitch' || entry.type === 'status-video' ? onNext : undefined}
-          className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'bg-black object-contain' : 'object-cover'}`}
-          aria-label={displayName}
-        />
+        <>
+          {entry.poster && !videoReady && <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'bg-black object-contain' : 'object-cover'}`} />}
+          <video
+            key={`${entry.id}:${videoRetry}`}
+            ref={(element) => {
+              videoRef.current = element;
+            }}
+            src={isLive || entry.type === 'camera' ? entry.url || undefined : entry.url}
+            poster={entry.poster || undefined}
+            crossOrigin={entry.type === 'camera' ? 'anonymous' : undefined}
+            autoPlay={active}
+            muted={isLive && liveState?.role === 'broadcasting' ? true : muted}
+            loop={entry.type === 'camera'}
+            playsInline
+            preload={active ? 'auto' : 'none'}
+            onLoadedMetadata={(event) => {
+              const video = event.currentTarget;
+              setPortraitVideo(video.videoHeight > video.videoWidth);
+            }}
+            onLoadedData={markDecodedFrame}
+            onPlaying={markDecodedFrame}
+            onTimeUpdate={markDecodedFrame}
+            onCanPlay={(event) => {
+              if (active && event.currentTarget.paused) {
+                event.currentTarget.play().catch(() => {});
+              }
+            }}
+            onError={(event) => {
+              const mediaError = event.currentTarget.error;
+              console.warn('[DashboardMediaFeed] Video playback failed', {
+                type: entry.type,
+                code: mediaError?.code,
+                message: mediaError?.message,
+              });
+              setMediaError(true);
+            }}
+            onEnded={entry.type === 'pitch' || entry.type === 'status-video' ? onNext : undefined}
+            className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${preserveVideoFrame ? 'bg-black object-contain' : 'object-cover'} ${entry.poster && !videoReady ? 'opacity-0' : 'opacity-100'}`}
+            aria-label={displayName}
+          />
+        </>
       ) : entry.url && !mediaError && !isEmbed ? (
         <img
           src={entry.url}
@@ -192,7 +197,6 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-hidden bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-950 px-2 text-center">
           {mediaError && entry.poster && <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${entry.type === 'pitch' || entry.type === 'status-video' ? 'object-contain' : 'object-cover'}`} />}
-          {mediaError && entry.poster && <div className="absolute inset-0 bg-black/35" />}
           {isLive ? <Radio className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-rose-400`} /> : entry.type === 'camera' ? <Camera className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-cyan-300`} /> : <PlayCircle className={`relative z-10 ${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-violet-300`} />}
           <p className={`relative z-10 font-semibold ${sideBySide ? 'text-[9px]' : 'text-sm'}`}>{mediaError ? 'Video could not be loaded · showing preview image' : isLive ? 'Connecting to Community Live…' : isPhoneCamera ? (phoneLive.role === 'watching' ? 'Connecting to phone camera…' : 'Phone camera is offline') : displayName}</p>
           {isPhoneCamera && !mediaError && <p className="relative z-10 max-w-[15rem] text-[10px] text-white/60">Open its pairing QR on the camera phone and tap Start live camera.</p>}
@@ -202,11 +206,9 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
         </div>
       )}
 
-      {isVideo && (!isLive || liveStream) && (!isPhoneCamera || liveStream) && !videoReady && !mediaError && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-slate-950 text-white">
-          {entry.poster ? <img src={entry.poster} alt="" className={`absolute inset-0 h-full w-full ${preserveVideoFrame ? 'object-contain' : 'object-cover'}`} /> : <div className="absolute inset-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900" />}
-          <div className="absolute inset-0 bg-black/35" />
-          <div className="relative flex flex-col items-center gap-1.5 px-2 text-center">
+      {isVideo && (!isLive || liveStream) && (!isPhoneCamera || liveStream) && !videoReady && !mediaError && !previewTimedOut && (
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 z-20 flex -translate-y-1/2 justify-center px-3 text-white">
+          <div className="relative flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-2 text-center shadow-lg backdrop-blur">
             <PlayCircle className={`${sideBySide ? 'h-6 w-6' : 'h-8 w-8'} text-white/85`} />
             <span className={`${sideBySide ? 'text-[8px]' : 'text-xs'} font-semibold text-white/90`}>{previewTimedOut ? 'Video preview is taking longer to load' : isLive ? 'Connecting to live video…' : 'Loading video…'}</span>
             {previewTimedOut && onOpenContent && <button type="button" onClick={onOpenContent} className="rounded-full bg-black/60 px-2 py-1 text-[8px] font-semibold text-white">Open {entry.type === 'pitch' ? 'Pitchin' : 'video options'}</button>}
@@ -214,7 +216,16 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/75" />
+      {isVideo && (!isLive || liveStream) && (!isPhoneCamera || liveStream) && !videoReady && !mediaError && previewTimedOut && (
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 z-20 flex -translate-y-1/2 justify-center px-3">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-black/60 px-3 py-2 text-[10px] font-semibold text-white shadow-lg backdrop-blur">
+            <span>Waiting for video frames</span>
+            <button type="button" onClick={() => { setPreviewTimedOut(false); setVideoRetry((count) => count + 1); }} className="rounded-full bg-white/15 px-2 py-1 text-cyan-100 hover:bg-white/25">Retry</button>
+          </div>
+        </div>
+      )}
+
+      {entry.type !== 'pitch' && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/70 to-transparent" />}
       <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-2 sm:p-3">
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-bold uppercase tracking-wider backdrop-blur-md ${sideBySide ? 'text-[8px]' : 'text-[10px]'} ${isLive ? 'bg-red-600/90 text-white' : entry.type === 'camera' ? 'bg-slate-950/65 text-cyan-100' : 'bg-slate-950/60 text-white'}`}>
           {isLive ? <><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> Live</> : entry.type === 'camera' ? <><Camera className="h-3 w-3" /> Camera</> : entry.type === 'pitch' ? 'Pitchin' : entry.type === 'empty' ? 'For You' : 'Update'}
