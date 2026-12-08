@@ -10,7 +10,7 @@ import { Plus, ArrowLeft } from 'lucide-react';
 import { StatusUploader } from './status/StatusUploader';
 import LoadingPage from './LoadingPage';
 
-export const StatusPage = ({ onGoBack, initialStatusId = null }) => {
+export const StatusPage = ({ onGoBack }) => {
   const { user } = useAuth();
   const [showStatusUploader, setShowStatusUploader] = useState(false);
 
@@ -42,7 +42,7 @@ export const StatusPage = ({ onGoBack, initialStatusId = null }) => {
       </div>
 
       {/* Status Feed */}
-      <StatusFeed initialStatusId={initialStatusId} />
+      <StatusFeed />
 
       {/* Status Uploader Modal */}
       {showStatusUploader && (

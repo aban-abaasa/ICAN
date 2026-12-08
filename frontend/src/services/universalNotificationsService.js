@@ -8,6 +8,23 @@ const SOURCE = {
   GROWTH: 'ican_growth_notifications'
 };
 
+const isUuid = (value) =>
+  typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+const getNotificationIdentity = async (sb, fallbackUserId) => {
+  let userId = isUuid(fallbackUserId) ? fallbackUserId : null;
+  let email = null;
+  try {
+    const { data } = await sb.auth.getUser();
+    if (isUuid(data?.user?.id)) userId = data.user.id;
+    email = data?.user?.email || null;
+  } catch {
+    // Keep the caller's UUID as a fallback when the auth lookup is unavailable.
+  }
+  return { userId, email };
+};
+
 const resolveReadState = (row) => {
   if (typeof row?.is_read === 'boolean') return row.is_read;
   if (typeof row?.status === 'string') return row.status.toLowerCase() === 'read';
@@ -121,23 +138,17 @@ export const getUserNotifications = async (userId, { unreadOnly = false, limit =
     return { success: false, data: [] };
   }
 
-  let authEmail = null;
-  try {
-    const { data: authData } = await sb.auth.getUser();
-    authEmail = authData?.user?.email || null;
-  } catch {
-    authEmail = null;
-  }
+  const { userId: authUserId, email: authEmail } = await getNotificationIdentity(sb, userId);
 
   const [investmentRows, shareholderRows, cmmsRows, legacyRows, growthRows] = await Promise.all([
-    safeFetch(() =>
+    authUserId ? safeFetch(() =>
       sb
         .from(SOURCE.INVESTMENT)
         .select('*')
-        .eq('recipient_id', userId)
+        .eq('recipient_id', authUserId)
         .order('created_at', { ascending: false })
         .limit(limit)
-    ),
+    ) : Promise.resolve([]),
     safeFetch(() => {
       let query = sb
         .from(SOURCE.SHAREHOLDER)
@@ -145,10 +156,14 @@ export const getUserNotifications = async (userId, { unreadOnly = false, limit =
         .order('created_at', { ascending: false })
         .limit(limit);
 
-      if (authEmail) {
-        query = query.or(`shareholder_id.eq.${userId},shareholder_email.ilike.${authEmail}`);
+      if (authUserId && authEmail) {
+        query = query.or(`shareholder_id.eq.${authUserId},shareholder_email.ilike.${authEmail}`);
+      } else if (authEmail) {
+        query = query.ilike('shareholder_email', authEmail);
+      } else if (authUserId) {
+        query = query.eq('shareholder_id', authUserId);
       } else {
-        query = query.eq('shareholder_id', userId);
+        return Promise.resolve({ data: [], error: null });
       }
 
       return query;
@@ -160,23 +175,23 @@ export const getUserNotifications = async (userId, { unreadOnly = false, limit =
         .order('created_at', { ascending: false })
         .limit(limit)
     ),
-    safeFetch(() =>
+    authUserId ? safeFetch(() =>
       sb
         .from(SOURCE.LEGACY)
         .select('*')
-        .eq('user_id', userId)
+        .eq('recipient_id', authUserId)
         .order('created_at', { ascending: false })
         .limit(limit)
-    ),
+    ) : Promise.resolve([]),
     // Missing table (migration not applied) just yields no rows via safeFetch.
-    safeFetch(() =>
+    authUserId ? safeFetch(() =>
       sb
         .from(SOURCE.GROWTH)
         .select('*')
-        .eq('user_id', userId)
+        .eq('user_id', authUserId)
         .order('created_at', { ascending: false })
         .limit(limit)
-    )
+    ) : Promise.resolve([])
   ]);
 
   let merged = [
@@ -305,9 +320,14 @@ export const clearAllNotifications = async (userId, { readOnly = false } = {}) =
   if (error) return { success: false, count: 0, error };
 
   // Growth reminders are not covered by the shared RPC; clear them directly (RLS scopes to the user).
-  let growthQuery = sb.from(SOURCE.GROWTH).delete({ count: 'exact' }).eq('user_id', userId);
-  if (readOnly) growthQuery = growthQuery.eq('is_read', true);
-  const { count: growthCount } = await growthQuery;
+  const { userId: authUserId } = await getNotificationIdentity(sb, userId);
+  let growthCount = 0;
+  if (authUserId) {
+    let growthQuery = sb.from(SOURCE.GROWTH).delete({ count: 'exact' }).eq('user_id', authUserId);
+    if (readOnly) growthQuery = growthQuery.eq('is_read', true);
+    const result = await growthQuery;
+    growthCount = result.count || 0;
+  }
   return { success: true, count: (data || 0) + (growthCount || 0) };
 };
 
@@ -317,80 +337,72 @@ export const subscribeToUserNotifications = (userId, callback) => {
     return () => {};
   }
 
-  const channels = [];
+  let channel = null;
+  let cleanedUp = false;
+  let cleanupPromise = null;
 
-  const investmentChannel = sb
-    .channel(`universal-investment:${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: SOURCE.INVESTMENT,
-        filter: `recipient_id=eq.${userId}`
-      },
-      (payload) => {
-        const [normalized] = normalizeNotifications({ rows: [payload.new], source: SOURCE.INVESTMENT });
-        if (normalized) callback(normalized);
+  // Auth-backed notification foreign keys are UUIDs. App profile IDs may use
+  // another format, so prefer the signed-in Supabase user's UUID for Realtime.
+  const setupSubscriptions = async () => {
+    const { userId: authUserId, email: authEmail } = await getNotificationIdentity(sb, userId);
+    if (cleanedUp || (!authUserId && !authEmail)) return;
+
+    const seen = new Set();
+    const deliver = (source, payload) => {
+      const row = payload?.new;
+      if (!row) return;
+      const key = row.id ? `${source}:${row.id}` : null;
+      if (key && seen.has(key)) return;
+      if (key) {
+        seen.add(key);
+        if (seen.size > 500) seen.delete(seen.values().next().value);
       }
-    )
-    .subscribe();
+      const [normalized] = normalizeNotifications({ rows: [row], source });
+      if (normalized) callback(normalized);
+    };
 
-  const shareholderChannel = sb
-    .channel(`universal-shareholder:${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: SOURCE.SHAREHOLDER,
-        filter: `shareholder_id=eq.${userId}`
-      },
-      (payload) => {
-        const [normalized] = normalizeNotifications({ rows: [payload.new], source: SOURCE.SHAREHOLDER });
-        if (normalized) callback(normalized);
-      }
-    )
-    .subscribe();
+    let nextChannel = sb.channel(`universal-notifications:${encodeURIComponent(authUserId || authEmail)}`);
 
-  const legacyChannel = sb
-    .channel(`universal-legacy:${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: SOURCE.LEGACY,
-        filter: `user_id=eq.${userId}`
-      },
-      (payload) => {
-        const [normalized] = normalizeNotifications({ rows: [payload.new], source: SOURCE.LEGACY });
-        if (normalized) callback(normalized);
-      }
-    )
-    .subscribe();
+    if (authUserId) {
+      nextChannel = nextChannel
+        .on('postgres_changes', {
+          event: 'INSERT', schema: 'public', table: SOURCE.INVESTMENT,
+          filter: `recipient_id=eq.${authUserId}`
+        }, (payload) => deliver(SOURCE.INVESTMENT, payload))
+        .on('postgres_changes', {
+          event: 'INSERT', schema: 'public', table: SOURCE.SHAREHOLDER,
+          filter: `shareholder_id=eq.${authUserId}`
+        }, (payload) => deliver(SOURCE.SHAREHOLDER, payload))
+        .on('postgres_changes', {
+          event: 'INSERT', schema: 'public', table: SOURCE.LEGACY,
+          filter: `recipient_id=eq.${authUserId}`
+        }, (payload) => deliver(SOURCE.LEGACY, payload))
+        .on('postgres_changes', {
+          event: 'INSERT', schema: 'public', table: SOURCE.GROWTH,
+          filter: `user_id=eq.${authUserId}`
+        }, (payload) => deliver(SOURCE.GROWTH, payload));
+    }
 
-  const growthChannel = sb
-    .channel(`universal-growth:${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: SOURCE.GROWTH,
-        filter: `user_id=eq.${userId}`
-      },
-      (payload) => {
-        const [normalized] = normalizeNotifications({ rows: [payload.new], source: SOURCE.GROWTH });
-        if (normalized) callback(normalized);
-      }
-    )
-    .subscribe();
+    if (authEmail) {
+      nextChannel = nextChannel.on('postgres_changes', {
+        event: 'INSERT', schema: 'public', table: SOURCE.SHAREHOLDER,
+        filter: `shareholder_email=eq.${authEmail}`
+      }, (payload) => deliver(SOURCE.SHAREHOLDER, payload));
+    }
 
-  channels.push(investmentChannel, shareholderChannel, legacyChannel, growthChannel);
+    if (!cleanedUp) channel = nextChannel.subscribe();
+  };
+
+  void setupSubscriptions().catch(() => {});
 
   return () => {
-    channels.forEach((channel) => sb.removeChannel(channel));
+    if (cleanedUp) return cleanupPromise;
+    cleanedUp = true;
+    cleanupPromise = channel
+      ? sb.removeChannel(channel).catch(() => {})
+      : Promise.resolve();
+    channel = null;
+    return cleanupPromise;
   };
 };
 

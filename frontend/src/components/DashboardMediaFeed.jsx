@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   Camera, Check, ChevronDown, ChevronUp, Monitor, PlayCircle, ExternalLink, Eye, Globe, LayoutGrid, Maximize2, Mic, MicOff,
-  Plus, Radio, Save, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
+  Plus, Radio, Save, ScrollText, Share2, Smartphone, Trash2, Video, VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getPitchFlowFeed } from '../services/pitchingService';
-import DashboardUpdatesCard from './DashboardUpdatesCard';
+import { fetchPublicStatusStories } from '../services/landingStatusService';
 import { createCameraSharePage, listCameraSharePages, revokeCameraSharePage } from '../services/cameraShareService';
 import useCommunityLive from '../hooks/useCommunityLive';
 import { createPhoneCameraPublisherToken, createPhoneCameraPublisherUrl, phoneCameraScopeFromToken } from '../services/phoneCameraService';
@@ -504,7 +504,7 @@ const CameraGridTile = ({ camera, active, wide = false, onOpenWide }) => {
   );
 };
 
-const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer, updatesRefreshToken, sideBySide = false, concealed = false }) => {
+const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, concealed = false }) => {
   const { user } = useAuth();
   const userId = user?.id || user?.email || 'guest';
   const publicLiveDiscoveryIdRef = useRef(`pitchin-live-discovery-${Math.random().toString(36).slice(2, 12)}`);
@@ -522,6 +522,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
   const recorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const [pitches, setPitches] = useState([]);
+  const [statuses, setStatuses] = useState([]);
   const [cameraSources, setCameraSources] = useState(() => readCameraSources(userId));
   const [shareCameraIds, setShareCameraIds] = useState(() => readCameraSources(userId).map((camera) => camera.id));
   const [cameraGridMode, setCameraGridMode] = useState(() => readCameraSources(userId).length > 0);
@@ -549,6 +550,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
   const [liveState, setLiveState] = useState(null);
   const connectAfterShareRef = useRef(false);
   const [shareTitle, setShareTitle] = useState('Camera view');
+  const [shareLayout, setShareLayout] = useState('scroll');
   const [shareVisibility, setShareVisibility] = useState('password');
   const [sharePassword, setSharePassword] = useState('');
   const [shareExpiry, setShareExpiry] = useState('7d');
@@ -576,16 +578,20 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
 
   useEffect(() => {
     let cancelled = false;
-    getPitchFlowFeed(16)
-      .then((pitchRows) => {
+    Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)])
+      .then(([pitchRows, statusRows]) => {
         if (cancelled) return;
         setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
+        setStatuses(Array.isArray(statusRows) ? statusRows : []);
       })
       .catch((error) => console.warn('[DashboardMediaFeed] Public feed could not load:', error))
       .finally(() => { if (!cancelled) setLoading(false); });
     const refresh = window.setInterval(() => {
-      getPitchFlowFeed(16).then((pitchRows) => {
-        if (!cancelled) setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
+      Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)]).then(([pitchRows, statusRows]) => {
+        if (!cancelled) {
+          setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
+          setStatuses(Array.isArray(statusRows) ? statusRows : []);
+        }
       }).catch(() => {});
     }, 120000);
     return () => { cancelled = true; window.clearInterval(refresh); };
@@ -632,6 +638,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
       subtitle: pitch.business_name || pitch.category || 'Pitchin community',
       pitchId: pitch.id,
     }));
+    const statusEntries = statuses.map((status) => ({
+      id: `status:${status.id}`,
+      type: status.media_type === 'video' ? 'status-video' : 'status-image',
+      url: status.media_url,
+      title: status.caption || 'Community update',
+      subtitle: 'IcanEra update',
+      statusId: status.id,
+    }));
     const liveEntries = [...liveStreams].sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0)).flatMap((stream) => {
       if (liveState?.role === 'broadcasting' && stream.streamId === liveState.streamId) return [];
       return [{
@@ -655,16 +669,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
       liveScope: camera.liveScope,
       subtitle: camera.sourceType === 'phone-live' ? 'Paired phone camera · no recording' : camera.sourceType === 'internet' ? 'Internet camera · browser viewer link' : 'CCTV / NVR gateway feed · plays only when visible',
     }));
-    // Stories have their own rail above this player; mix live streams,
-    // pitches, and the user's cameras into the For You stream below.
-    const groups = [liveEntries, pitchEntries, cameraEntries];
+    // Mix each source into one For You stream. It makes updates, lives, and
+    // the user's cameras reachable near the top even when there are many pitches.
+    const groups = [liveEntries, pitchEntries, statusEntries, cameraEntries];
     const rounds = Math.max(...groups.map((group) => group.length), 0);
     for (let round = 0; round < rounds; round += 1) {
       groups.forEach((group) => { if (group[round]) result.push(group[round]); });
     }
-    if (result.length === 0) result.push({ id: 'empty', type: 'empty', title: loading ? 'Loading the community feed…' : 'Your video feed is ready', subtitle: 'Pitchin videos, community lives, and your cameras appear here. Stories are just above.' });
+    if (result.length === 0) result.push({ id: 'empty', type: 'empty', title: loading ? 'Loading the community feed…' : 'Your video feed is ready', subtitle: 'Pitchin videos, updates, community lives, and your cameras appear here.' });
     return result;
-  }, [cameraSources, liveState, liveStreams, loading, pitches]);
+  }, [cameraSources, liveState, liveStreams, loading, pitches, statuses]);
 
   useEffect(() => {
     const lastIndex = Math.max(0, entries.length - 1);
@@ -700,16 +714,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
     setPitchinViewerIndex(startIndex);
     setPitchinViewerOpen(true);
   }, [activeIndex, entries.length]);
-
-  const openFeedEntry = (entry, index) => {
-    if (entry?.type === 'pitch' && onOpenPitchin) {
-      setPitchinViewerOpen(false);
-      const pitchId = entry.pitchId ?? (entry.id?.startsWith('pitch:') ? entry.id.slice('pitch:'.length) : null);
-      onOpenPitchin(pitchId);
-      return;
-    }
-    openPitchinViewer(index);
-  };
 
   const openCameraWall = useCallback((cameraId = '') => {
     setCameraGridMode(true);
@@ -901,7 +905,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
     setShareBusy(true);
     const result = await createCameraSharePage({
       title: shareTitle.trim() || 'Camera view',
-      layout: 'grid',
+      layout: shareLayout,
       visibility: shareVisibility,
       password: shareVisibility === 'password' ? sharePassword : null,
       expiresAt: shareExpiryTimestamp(),
@@ -1131,7 +1135,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
     setTvPromptOpen(false);
     if (activeEntry?.type === 'camera' || activeEntry?.type === 'community-live') openPitchinViewer(activeIndex);
     else if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
-    else onOpenPitchin?.(activeEntry?.type === 'pitch' ? activeEntry.pitchId : null);
+    else onOpenPitchin?.();
   };
 
   const revokeShareLink = async (id) => {
@@ -1237,14 +1241,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
         <button type="button" onClick={() => setLiveState((current) => current ? { ...current, error: '' } : current)} className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-white/10" aria-label="Dismiss live error"><X className="h-3 w-3" /></button>
       </div>}
 
-      <DashboardUpdatesCard
-        compact
-        userId={user?.id}
-        onOpenViewer={onOpenStatus}
-        onOpenComposer={onOpenStatusComposer}
-        refreshToken={updatesRefreshToken}
-      />
-
       <div className="relative">
         <div
           ref={feedRef}
@@ -1266,7 +1262,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
                 onPlaybackStarted={markAutoplaySoundStarted}
                 onNext={() => moveTo(index + 1)}
                 onOpenContent={openTvPrompt}
-                onOpenViewer={() => openFeedEntry(entry, index)}
+                onOpenViewer={() => openPitchinViewer(index)}
                 liveState={liveState}
                 liveStageRef={activeVideoRef}
               />
@@ -1456,14 +1452,20 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer,
                 <Share2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-cyan-300" />
                 <div>
                   <h4 className="text-sm font-bold text-white">Share this camera view</h4>
-                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or PIN-protected page that opens every selected camera together in one grid. Viewers can expand an individual camera. Phone publisher keys are never shared. Choose which feeds viewers may record locally.</p>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">Create a public or PIN-protected page in grid or swipe layout. The QR is for viewers; phone publisher keys are never shared. Choose which feeds viewers may record locally. IcanEra does not upload or retain recordings.</p>
                 </div>
               </div>
               <form onSubmit={createShareLink} className="space-y-3">
                 <label className="block text-[10px] font-semibold text-slate-300" htmlFor="ican-camera-share-title">Page name</label>
                 <input id="ican-camera-share-title" value={shareTitle} onChange={(event) => setShareTitle(event.target.value)} maxLength={120} placeholder="Warehouse cameras" className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400/60" />
 
-                <div className="flex items-center gap-2 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.05] px-3 py-2 text-xs text-cyan-100"><LayoutGrid className="h-4 w-4 flex-shrink-0" /> Shared links always open all selected cameras together in a live grid.</div>
+                <div>
+                  <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Viewer layout</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setShareLayout('scroll')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'scroll' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><ScrollText className="h-3.5 w-3.5" /> Swipe feed</button>
+                    <button type="button" onClick={() => setShareLayout('grid')} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold ${shareLayout === 'grid' ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-100' : 'border-white/10 text-slate-400'}`}><LayoutGrid className="h-3.5 w-3.5" /> Camera grid</button>
+                  </div>
+                </div>
 
                 <div>
                   <p className="mb-1.5 text-[10px] font-semibold text-slate-300">Cameras on this link</p>
