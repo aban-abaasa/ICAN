@@ -207,15 +207,15 @@ const DashboardUpdatesCard = ({ userId, sectionBorder, cardBackground, onOpenVie
         <div className="flex w-[48px] flex-col items-center">
           <div className="relative">
             <button type="button" onClick={() => ownStatus ? onOpenViewer?.(ownStatus) : otherStatuses[0] ? onOpenViewer?.(otherStatuses[0]) : onOpenComposer?.()} disabled={loading} className="pointer-events-auto flex flex-col items-center gap-0.5 text-center drop-shadow-lg disabled:opacity-60" aria-label={statuses.length ? 'Open updates' : 'Create an update'} title="Updates">
-              <span className={`h-10 w-10 rounded-full p-[2px] shadow-md shadow-black/40 sm:h-11 sm:w-11 ${statuses.length ? 'bg-gradient-to-tr from-amber-400 via-pink-500 to-violet-600' : 'bg-white/20'}`}>
-                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 border-slate-950 bg-slate-900 text-pink-200">
+              <span className="h-10 w-10 rounded-full border border-white/80 sm:h-11 sm:w-11">
+                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full text-white">
                   {ownStatus ? renderStoryMedia(ownStatus) : otherStatuses[0] ? renderStoryMedia(otherStatuses[0]) : loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 </span>
               </span>
-              <span className="rounded-full bg-black/65 px-1.5 py-0.5 text-[8px] font-semibold leading-none text-white">Updates</span>
+              <span className="text-[8px] font-semibold leading-none text-white drop-shadow-md">Updates</span>
             </button>
-            {ownStatus && <button type="button" onClick={onOpenComposer} className="pointer-events-auto absolute -right-0.5 top-0 flex h-4 w-4 items-center justify-center rounded-full border border-slate-950 bg-blue-500 text-white shadow" aria-label="Create an update"><Plus className="h-2.5 w-2.5" /></button>}
-            {statuses.length > 0 && <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-slate-950 bg-pink-500 px-1 text-[8px] font-bold text-white">{statuses.length > 9 ? '9+' : statuses.length}</span>}
+            {ownStatus && <button type="button" onClick={onOpenComposer} className="pointer-events-auto absolute -right-0.5 top-0 flex h-4 w-4 items-center justify-center rounded-full border border-white/80 text-white drop-shadow-md" aria-label="Create an update"><Plus className="h-2.5 w-2.5" /></button>}
+            {statuses.length > 0 && <span className="pointer-events-none absolute -right-1 -top-1 text-[8px] font-bold text-white drop-shadow-md">{statuses.length > 9 ? '9+' : statuses.length}</span>}
           </div>
         </div>
       </section>

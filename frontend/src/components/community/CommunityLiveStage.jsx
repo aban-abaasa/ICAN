@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, MessageCircle, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff, Send, Share2, SwitchCamera, ThumbsUp, Video, VideoOff, X } from 'lucide-react';
+import { Eye, MessageCircle, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff, Send, Share2, SwitchCamera, ThumbsUp, Video, VideoOff, Volume2, VolumeX, X } from 'lucide-react';
 import { Linkify } from '../../utils/linkify';
 
 const formatElapsed = (seconds) => {
@@ -118,6 +118,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
   const videoRef = useRef(null);
   const videoWrapRef = useRef(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [viewerMuted, setViewerMuted] = useState(true);
   // Matches the `window.innerWidth < 768` convention used elsewhere in the
   // app (App.jsx, ChatWidget.jsx) rather than inventing a new breakpoint.
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
@@ -130,7 +131,10 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
   const mainStream = isBroadcaster ? live.localStream : live.remoteStream;
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = mainStream || null;
+    const video = videoRef.current;
+    if (!video) return;
+    video.srcObject = mainStream || null;
+    if (mainStream) video.play()?.catch(() => {});
   }, [mainStream]);
 
   // A static `object-contain` fixed the "extra large"/cropped complaint for
@@ -171,6 +175,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
 
   const hasVideo = Boolean(mainStream);
   const hasMicrophone = Boolean(live.localStream?.getAudioTracks?.().some((track) => track.readyState === 'live'));
+  const hasRemoteAudio = Boolean(live.remoteStream?.getAudioTracks?.().some((track) => track.readyState === 'live'));
   const personLabel = isBroadcaster ? 'You' : (live.activeStream?.broadcasterName || 'Broadcaster');
 
   return (
@@ -189,7 +194,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
             ref={videoRef}
             autoPlay
             playsInline
-            muted={isBroadcaster}
+            muted={isBroadcaster || viewerMuted}
             // objectFit is computed above per-stream (cover when the video's
             // orientation matches the viewport, contain when it doesn't) —
             // see the comment on that effect for why a single fixed choice
@@ -293,6 +298,21 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
             label={live.micOn ? 'Mute' : 'Unmute'}
             active={live.micOn}
             onClick={live.toggleMic}
+          />
+        )}
+        {!isBroadcaster && hasRemoteAudio && (
+          <ToolbarButton
+            icon={viewerMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+            label={viewerMuted ? 'Turn sound on' : 'Mute sound'}
+            active={!viewerMuted}
+            onClick={() => {
+              const nextMuted = !viewerMuted;
+              setViewerMuted(nextMuted);
+              if (videoRef.current) {
+                videoRef.current.muted = nextMuted;
+                videoRef.current.play()?.catch(() => {});
+              }
+            }}
           />
         )}
         {/* Camera on/off and flip don't apply to what's on screen while
