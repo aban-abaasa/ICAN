@@ -1038,7 +1038,6 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
     analytics: false,
     transactionsCard: false,
     recentTransactions: false,
-    financialTrends: false,
     walletAccounts: false,
     exploreStatus: false
   });
@@ -6199,142 +6198,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => toggleSection('financialTrends')}
-          aria-expanded={Boolean(expandedSections.financialTrends)}
-          className="mt-3 w-full flex items-center justify-between rounded-xl border px-4 py-2.5 text-left transition-all active:scale-[.99]"
-          style={{ background: 'var(--color-bgSecondary)', borderColor: 'var(--color-border)' }}
-        >
-          <span className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-            <BarChart3 className="h-4 w-4 text-purple-400" /> Financial Trends
-          </span>
-          <ChevronDown className={`h-4 w-4 transition-transform ${expandedSections.financialTrends ? 'rotate-180' : ''}`} style={{ color: 'var(--color-textSecondary)' }} />
-        </button>
 
-        {expandedSections.financialTrends && (
-          <div className="mt-3 border-t pt-2" style={{ borderColor: 'var(--color-border)' }}>
-      {/* ====== FINANCIAL TRENDS CONTENT ====== */}
-      {(() => {
-        const stage = determineCurrentStage(dashboardNetWorth);
-        const stageInfo = journeyStages[stage];
-        const netProfitMonthly = typeof metricPeriodData.netProfit.monthly === 'number' ? metricPeriodData.netProfit.monthly : 0;
-        const savingsRateMonthly = metricPeriodData.savingsRate.monthly;
-        const roiMonthly = metricPeriodData.roi.monthly;
-
-        return (
-        <div className="px-4 py-4">
-            {/* Personal / Business / Combined — plain text tabs, no box */}
-            <div className="flex items-center gap-5 mb-3 px-1">
-              {[
-                { id: 'personal', label: 'Personal' },
-                { id: 'business', label: 'Business' },
-                { id: 'all', label: 'Combined' }
-              ].map((scope) => (
-                <button
-                  key={scope.id}
-                  onClick={() => setDashboardScope(scope.id)}
-                  className={`pb-1 text-xs font-bold border-b-2 transition ${
-                    dashboardScope === scope.id ? 'text-white border-rose-500' : 'text-gray-500 border-transparent hover:text-gray-300'
-                  }`}
-                >
-                  {scope.label}
-                </button>
-              ))}
-            </div>
-            {dashboardScope === 'business' && (
-              <div className="mb-3 px-1">
-                {dashboardBusinessProfiles.length === 0 ? (
-                  <p className="text-xs text-gray-500 italic">Loading your businesses…</p>
-                ) : (
-                  <select
-                    value={dashboardBusinessId}
-                    onChange={(e) => setDashboardBusinessId(e.target.value)}
-                    className="w-full bg-white/10 text-white text-xs rounded-lg px-2 py-2 border border-white/20 focus:outline-none focus:border-purple-400"
-                    style={{ colorScheme: 'light' }}
-                  >
-                    <option value="" className="bg-white text-gray-900">All businesses (combined)</option>
-                    {dashboardBusinessProfiles.map(p => (
-                      <option key={p.id} value={p.id} className="bg-white text-gray-900">{p.business_name}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-            )}
-
-            {/* Key figures as one line of plain information — no cards */}
-            <div className="grid grid-cols-4 gap-2 mb-3 px-1">
-              <div className="min-w-0">
-                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Net Worth</p>
-                <p className="font-bold text-xs leading-tight truncate" style={{ color: 'var(--color-text)' }}>{formatCurrency(dashboardNetWorth)}</p>
-                <p className="text-[9px] truncate" style={{ color: '#3b82f6' }}>{stageInfo.name}</p>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Net Profit</p>
-                <p className={`font-bold text-xs leading-tight truncate ${netProfitMonthly >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCurrency(netProfitMonthly)}</p>
-                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Savings</p>
-                <p className="font-bold text-xs leading-tight truncate" style={{ color: '#a855f7' }}>
-                  {typeof savingsRateMonthly === 'string' ? savingsRateMonthly : `${(savingsRateMonthly || 0).toFixed(1)}%`}
-                </p>
-                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>ROI</p>
-                <p className="font-bold text-xs leading-tight truncate" style={{ color: '#ec4899' }}>
-                  {typeof roiMonthly === 'string' ? roiMonthly : `${(roiMonthly || 0).toFixed(1)}%`}
-                </p>
-                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
-              </div>
-            </div>
-
-            {/* Cash-flow graph — Income / Expense / Net, real transactions, read in min/hour/day/month/year */}
-            <DailyTrackingChart
-              data={dailyTrackingData}
-              loading={dashboardLoading}
-              title={dashboardScope === 'business' ? 'Business Cash Flow' : dashboardScope === 'all' ? 'Combined Cash Flow' : 'Personal Cash Flow'}
-              granularity={trendGranularity}
-              onPresetChange={handleTrendPresetChange}
-              rangeLabel={trendRangeLabel}
-              canGoBack={trendZoomStack.length > 0}
-              onBack={handleTrendBack}
-              onReset={handleTrendResetZoom}
-              onDrill={handleTrendDrill}
-            />
-
-            {/* The icaneracoin trading chart (same as the public /icaneracoin page): real candles, not a shortcut into the wallet */}
-            <div className="mt-4">
-              <IcanPriceChartWidget />
-            </div>
-
-            {/* Dropship — resell any store's products, inline on the dashboard */}
-            <div className="mt-4">
-              <DropshipDashboardWidget userId={authContextUser?.id} userEmail={authContextUser?.email} />
-            </div>
-
-            {/* Business valuation line graph — real Pitchin share value history */}
-            {dashboardScope === 'business' && (
-              <div className="mt-4">
-                {!dashboardBusinessId ? (
-                  <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 text-center text-xs text-gray-500">
-                    Select a business above to see its share value trend.
-                  </div>
-                ) : (
-                  <BusinessTrendChart
-                    data={businessTrendData}
-                    loading={businessTrendLoading}
-                    businessName={dashboardBusinessProfiles.find(p => p.id === dashboardBusinessId)?.business_name || 'Business'}
-                  />
-                )}
-              </div>
-            )}
-        </div>
-        );
-      })()}
-          </div>
-        )}
           </div>
         )}
       </div>
@@ -7538,6 +7402,145 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
               ========================================== */}
             </div>
           </div>
+        </div>
+        );
+      })()}
+
+      {/* ====== FINANCIAL TRENDS PANEL ======
+          Inline, always-visible replacement for the old Progress/Analytics
+          tap-to-open tabs — a single scoped line-graph view with smart,
+          real-data indicators instead of two separate modals. */}
+      {(() => {
+        const stage = determineCurrentStage(dashboardNetWorth);
+        const stageInfo = journeyStages[stage];
+        const netProfitMonthly = typeof metricPeriodData.netProfit.monthly === 'number' ? metricPeriodData.netProfit.monthly : 0;
+        const savingsRateMonthly = metricPeriodData.savingsRate.monthly;
+        const roiMonthly = metricPeriodData.roi.monthly;
+
+        return (
+        <div className="px-4 py-4">
+            {/* Header */}
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-purple-400" />
+                <h2 className="text-base font-bold text-white">Financial Trends</h2>
+              </div>
+              {dashboardTrend.direction !== 'stable' && (
+                <div className={`flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full ${
+                  dashboardTrend.direction === 'improving' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'
+                }`}>
+                  {dashboardTrend.direction === 'improving' ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                  {dashboardTrend.direction === 'improving' ? 'Improving' : 'Declining'}
+                </div>
+              )}
+            </div>
+
+            {/* Personal / Business / Combined — plain text tabs, no box */}
+            <div className="flex items-center gap-5 mb-3 px-1">
+              {[
+                { id: 'personal', label: 'Personal' },
+                { id: 'business', label: 'Business' },
+                { id: 'all', label: 'Combined' }
+              ].map((scope) => (
+                <button
+                  key={scope.id}
+                  onClick={() => setDashboardScope(scope.id)}
+                  className={`pb-1 text-xs font-bold border-b-2 transition ${
+                    dashboardScope === scope.id ? 'text-white border-rose-500' : 'text-gray-500 border-transparent hover:text-gray-300'
+                  }`}
+                >
+                  {scope.label}
+                </button>
+              ))}
+            </div>
+            {dashboardScope === 'business' && (
+              <div className="mb-3 px-1">
+                {dashboardBusinessProfiles.length === 0 ? (
+                  <p className="text-xs text-gray-500 italic">Loading your businesses…</p>
+                ) : (
+                  <select
+                    value={dashboardBusinessId}
+                    onChange={(e) => setDashboardBusinessId(e.target.value)}
+                    className="w-full bg-white/10 text-white text-xs rounded-lg px-2 py-2 border border-white/20 focus:outline-none focus:border-purple-400"
+                    style={{ colorScheme: 'light' }}
+                  >
+                    <option value="" className="bg-white text-gray-900">All businesses (combined)</option>
+                    {dashboardBusinessProfiles.map(p => (
+                      <option key={p.id} value={p.id} className="bg-white text-gray-900">{p.business_name}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {/* Key figures as one line of plain information — no cards */}
+            <div className="grid grid-cols-4 gap-2 mb-3 px-1">
+              <div className="min-w-0">
+                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Net Worth</p>
+                <p className="font-bold text-xs leading-tight truncate" style={{ color: 'var(--color-text)' }}>{formatCurrency(dashboardNetWorth)}</p>
+                <p className="text-[9px] truncate" style={{ color: '#3b82f6' }}>{stageInfo.name}</p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Net Profit</p>
+                <p className={`font-bold text-xs leading-tight truncate ${netProfitMonthly >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCurrency(netProfitMonthly)}</p>
+                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>Savings</p>
+                <p className="font-bold text-xs leading-tight truncate" style={{ color: '#a855f7' }}>
+                  {typeof savingsRateMonthly === 'string' ? savingsRateMonthly : `${(savingsRateMonthly || 0).toFixed(1)}%`}
+                </p>
+                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9px] font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--color-textSecondary)' }}>ROI</p>
+                <p className="font-bold text-xs leading-tight truncate" style={{ color: '#ec4899' }}>
+                  {typeof roiMonthly === 'string' ? roiMonthly : `${(roiMonthly || 0).toFixed(1)}%`}
+                </p>
+                <p className="text-[9px] truncate" style={{ color: 'var(--color-textSecondary)' }}>This month</p>
+              </div>
+            </div>
+
+            {/* Cash-flow graph — Income / Expense / Net, real transactions, read in min/hour/day/month/year */}
+            <DailyTrackingChart
+              data={dailyTrackingData}
+              loading={dashboardLoading}
+              title={dashboardScope === 'business' ? 'Business Cash Flow' : dashboardScope === 'all' ? 'Combined Cash Flow' : 'Personal Cash Flow'}
+              granularity={trendGranularity}
+              onPresetChange={handleTrendPresetChange}
+              rangeLabel={trendRangeLabel}
+              canGoBack={trendZoomStack.length > 0}
+              onBack={handleTrendBack}
+              onReset={handleTrendResetZoom}
+              onDrill={handleTrendDrill}
+            />
+
+            {/* The icaneracoin trading chart (same as the public /icaneracoin page): real candles, not a shortcut into the wallet */}
+            <div className="mt-4">
+              <IcanPriceChartWidget />
+            </div>
+
+            {/* Dropship — resell any store's products, inline on the dashboard */}
+            <div className="mt-4">
+              <DropshipDashboardWidget userId={authContextUser?.id} userEmail={authContextUser?.email} />
+            </div>
+
+            {/* Business valuation line graph — real Pitchin share value history */}
+            {dashboardScope === 'business' && (
+              <div className="mt-4">
+                {!dashboardBusinessId ? (
+                  <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 text-center text-xs text-gray-500">
+                    Select a business above to see its share value trend.
+                  </div>
+                ) : (
+                  <BusinessTrendChart
+                    data={businessTrendData}
+                    loading={businessTrendLoading}
+                    businessName={dashboardBusinessProfiles.find(p => p.id === dashboardBusinessId)?.business_name || 'Business'}
+                  />
+                )}
+              </div>
+            )}
         </div>
         );
       })()}
