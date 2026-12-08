@@ -5194,6 +5194,19 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
     showBusinessLoanCalculator ? 'loancalc' :
     showSettingsPanel ? 'settings' :
     'dashboard';
+  const concealDashboardMedia = activeBottomTab !== 'home'
+    || activeHeaderTab !== 'dashboard'
+    || Boolean(selectedDetail)
+    || showProfilePanel
+    || showExpenseIncomePanel
+    || showSearchModal
+    || showStatusPage
+    || showStatusUploader
+    || showReportingSystem
+    || showSecurityPanel
+    || showBusinessLoanCalculator
+    || showSettingsPanel
+    || showRecordPanel;
   const overlayPanelBottomInset = 'calc(5.5rem + env(safe-area-inset-bottom))';
 
   // Keep dashboardHeaderHeight in sync with the actual rendered header so panels
@@ -5949,6 +5962,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
         <div className="min-w-0">
           <DashboardMediaFeed
             sideBySide
+            concealed={concealDashboardMedia}
             onOpenPitchin={() => navigateTo('pitchin')}
             onOpenStatus={() => openStatusViewer()}
           />

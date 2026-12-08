@@ -504,7 +504,7 @@ const CameraGridTile = ({ camera, active, wide = false, onOpenWide }) => {
   );
 };
 
-const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false }) => {
+const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, concealed = false }) => {
   const { user } = useAuth();
   const userId = user?.id || user?.email || 'guest';
   const publicLiveDiscoveryIdRef = useRef(`pitchin-live-discovery-${Math.random().toString(36).slice(2, 12)}`);
@@ -1204,11 +1204,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     connectAfterShareRef.current = false;
   };
 
+  // Hide with visibility instead of unmounting so active native TV playback
+  // keeps its media element while the user moves to another page.
   return (
     <section
       className={sideBySide ? 'dash-card dash-card-blue relative z-[41] isolate h-full mx-0 mt-0 overflow-hidden' : 'dash-card dash-card-blue relative z-[41] isolate mx-0 mt-2 overflow-hidden sm:mx-4 sm:mt-3'}
+      aria-hidden={concealed || undefined}
       aria-label="Community video feed"
-      style={{ padding: 0 }}
+      style={{ padding: 0, ...(concealed ? { visibility: 'hidden', pointerEvents: 'none' } : {}) }}
     >
       <div className={`flex items-center justify-between gap-1 ${sideBySide ? 'px-1.5 py-2' : 'px-2 py-2 sm:px-4'}`}>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -1290,7 +1293,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       {recordingError && <p className="px-3 py-1.5 text-[10px] text-amber-200">{recordingError}</p>}
 
       {cameraWallOpen && cameraSources.length > 0 && createPortal((
-        <div role="dialog" aria-modal="true" aria-label="Live camera wall" className="fixed inset-0 z-[1400] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white">
+        <div role="dialog" aria-modal="true" aria-hidden={concealed || undefined} aria-label="Live camera wall" className="fixed inset-0 z-[1400] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white" style={concealed ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}>
           <header className="flex min-h-12 flex-shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:px-5">
             <div className="flex min-w-0 items-center gap-2">
               <Camera className="h-4 w-4 flex-shrink-0 text-cyan-300" />
@@ -1320,7 +1323,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       ), document.body)}
 
       {pitchinViewerOpen && createPortal((
-        <div role="dialog" aria-modal="true" aria-label="Pitchin video feed" className="fixed inset-0 z-[1300] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white">
+        <div role="dialog" aria-modal="true" aria-hidden={concealed || undefined} aria-label="Pitchin video feed" className="fixed inset-0 z-[1300] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white" style={concealed ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}>
           <header className="flex min-h-12 flex-shrink-0 items-center justify-between border-b border-white/10 bg-slate-950/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md">
             <div className="flex min-w-0 items-center gap-2">
               <PlayCircle className="h-4 w-4 flex-shrink-0 text-blue-400" />
@@ -1370,7 +1373,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       ), document.body)}
 
       {cameraManagerOpen && createPortal((
-        <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/65 p-2 backdrop-blur-sm sm:items-center" onClick={closeCameraManager}>
+        <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/65 p-2 backdrop-blur-sm sm:items-center" aria-hidden={concealed || undefined} style={concealed ? { visibility: 'hidden', pointerEvents: 'none' } : undefined} onClick={closeCameraManager}>
           <div role="dialog" aria-modal="true" aria-label="Manage camera feeds" className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
@@ -1559,7 +1562,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
         </div>
       ), document.body)}
       {tvPromptOpen && createPortal((
-        <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setTvPromptOpen(false)}>
+        <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" aria-hidden={concealed || undefined} style={concealed ? { visibility: 'hidden', pointerEvents: 'none' } : undefined} onClick={() => setTvPromptOpen(false)}>
           <section role="dialog" aria-modal="true" aria-labelledby="watch-target-title" className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div>
