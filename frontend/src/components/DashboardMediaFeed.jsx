@@ -43,6 +43,25 @@ const safeHttpsUrl = (value) => {
   }
 };
 
+const getScreenMirroringHelp = () => {
+  const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent || '';
+  const platform = typeof navigator === 'undefined' ? '' : navigator.userAgentData?.platform || navigator.platform || '';
+  const isIPad = typeof navigator !== 'undefined' && /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
+  if (/iPhone|iPad|iPod/i.test(userAgent) || isIPad) {
+    return 'iPhone or iPad: open Control Center and tap Screen Mirroring, or choose AirPlay from the video controls. A compatible HDMI adapter also works.';
+  }
+  if (/Android/i.test(userAgent)) {
+    return 'Android: open Quick Settings and choose Cast or Smart View. You can also open the viewing link in the TV browser or connect by HDMI if your phone supports video output.';
+  }
+  if (/Mac/i.test(platform)) {
+    return 'Mac: open Control Center and choose Screen Mirroring for an AirPlay display. For Chromecast, use Chrome’s Cast menu.';
+  }
+  if (/Win/i.test(platform)) {
+    return 'Windows: press Win+K to choose a wireless display, or use Chrome’s Cast menu for a Chromecast or compatible TV.';
+  }
+  return 'Try AirPlay, Cast, Smart View, or Screen Mirroring from your device’s quick settings. You can also open the viewing link in the TV browser or connect by HDMI.';
+};
+
 const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMute, onAutoplayBlocked, onPlaybackStarted, onNext, onOpenContent, onOpenViewer, liveState, liveStageRef }) => {
   const videoRef = useRef(null);
   const phoneViewerIdRef = useRef(`phone-camera-viewer-${Math.random().toString(36).slice(2, 12)}`);
@@ -317,6 +336,15 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const [tvPromptMessage, setTvPromptMessage] = useState('');
   const [tvConnected, setTvConnected] = useState(false);
   const [tvPresentationUrl, setTvPresentationUrl] = useState('');
+  const tvRemoteCleanupRef = useRef(null);
+
+  useEffect(() => () => tvRemoteCleanupRef.current?.(), []);
+  useEffect(() => {
+    if (tvPromptOpen) return undefined;
+    tvRemoteCleanupRef.current?.();
+    tvRemoteCleanupRef.current = null;
+    return undefined;
+  }, [tvPromptOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -653,10 +681,10 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       }
       if (navigator.share) {
         await navigator.share({ title: shareTitle.trim() || 'IcanEra camera view', url });
-        setPresentationMessage('Share the link to your TV, or open it in the TV browser. Your dashboard stays open here.');
+        setPresentationMessage('Choose a TV or casting app from the share sheet if available, or open the link in the TV browser. Your dashboard stays open here.');
         return;
       }
-      setPresentationMessage('TV casting is not available in this browser. Copy the link and open it in the TV browser, or use your device’s Cast/AirPlay menu.');
+      setPresentationMessage('No direct TV picker is available here. Copy the link to open it on the TV, or mirror this screen from your device settings.');
     } catch (error) {
       if (error?.name !== 'AbortError') setPresentationMessage(error?.message || 'Could not start the TV connection. Copy the link and open it on the TV instead.');
     }
@@ -674,7 +702,32 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     setTvPresentationUrl(path ? new URL(path, window.location.origin).toString() : '');
     setTvPromptMessage('');
     setTvConnected(false);
+    tvRemoteCleanupRef.current?.();
+    tvRemoteCleanupRef.current = null;
     setTvPromptOpen(true);
+  };
+
+  const startTvPagePresentation = async () => {
+    if (!tvPresentationUrl || typeof window.PresentationRequest !== 'function') {
+      setTvPromptMessage('This browser has no TV page picker. Share or copy the link, or use screen mirroring from your device settings.');
+      return;
+    }
+    try {
+      const request = new window.PresentationRequest([tvPresentationUrl]);
+      const connection = await request.start();
+      if (connection) {
+        connection.onstatechange = () => {
+          if (connection.state === 'closed') setTvConnected(false);
+        };
+        setTvConnected(true);
+        setTvPromptMessage('TV page opened. Use the TV remote there while you continue using IcanEra on this device.');
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        setTvConnected(false);
+        setTvPromptMessage('Could not open a TV page session. Try Share viewing link, copy the link into the TV browser, or use screen mirroring.');
+      }
+    }
   };
 
   const connectActiveToTv = async () => {
@@ -688,25 +741,68 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       setTvPromptMessage('Choose a video, update, or live stream first.');
       return;
     }
-    try {
-      if (typeof window.PresentationRequest === 'function') {
-        const request = new window.PresentationRequest([tvPresentationUrl]);
-        const connection = await request.start();
-        if (connection) connection.onstatechange = () => {
-          if (connection.state === 'closed') setTvConnected(false);
-        };
+    const video = activeVideoRef.current;
+    if (video && !video.srcObject && typeof video.webkitShowPlaybackTargetPicker === 'function') {
+      tvRemoteCleanupRef.current?.();
+      const updateAirPlayState = () => {
+        const connected = Boolean(video.webkitCurrentPlaybackTargetIsWireless);
+        setTvConnected(connected);
+        setTvPromptMessage(connected ? 'AirPlay is playing this video on your selected screen.' : 'Choose an AirPlay screen in the picker. If none appears, use the screen mirroring instructions below.');
+      };
+      video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', updateAirPlayState);
+      tvRemoteCleanupRef.current = () => video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', updateAirPlayState);
+      video.webkitShowPlaybackTargetPicker();
+      setTvConnected(Boolean(video.webkitCurrentPlaybackTargetIsWireless));
+      setTvPromptMessage('Choose an AirPlay screen in the picker. If none appears, use the screen mirroring instructions below.');
+      return;
+    }
+    const remote = video && !video.srcObject ? video.remote : null;
+    if (remote && typeof remote.prompt === 'function') {
+      tvRemoteCleanupRef.current?.();
+      const onConnecting = () => setTvPromptMessage('Connecting to the selected screen…');
+      const onConnect = () => {
         setTvConnected(true);
-        setTvPromptMessage('Connected. The TV has its own view; use the TV remote there while you continue using IcanEra on this phone.');
-        return;
+        setTvPromptMessage('Connected. The video is playing on your selected screen; this device stays available.');
+      };
+      const onDisconnect = () => {
+        setTvConnected(false);
+        setTvPromptMessage('Screen disconnected. Choose Connect to TV to try again.');
+      };
+      remote.addEventListener('connecting', onConnecting);
+      remote.addEventListener('connect', onConnect);
+      remote.addEventListener('disconnect', onDisconnect);
+      tvRemoteCleanupRef.current = () => {
+        remote.removeEventListener('connecting', onConnecting);
+        remote.removeEventListener('connect', onConnect);
+        remote.removeEventListener('disconnect', onDisconnect);
+      };
+      try {
+        setTvPromptMessage('Choose a nearby TV or screen in the browser picker…');
+        await remote.prompt();
+        const connected = remote.state === 'connected' || remote.state === 'connecting';
+        setTvConnected(connected);
+        if (!connected) setTvPromptMessage('No screen connected. Try the TV page picker, share the link, or use screen mirroring below.');
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+        setTvConnected(false);
+        setTvPromptMessage('This video could not connect through the browser picker. Try the TV page picker, share the link, or use screen mirroring below.');
       }
-      if (navigator.share) {
-        await navigator.share({ title: 'Watch on TV', text: 'Open this IcanEra video on your TV', url: tvPresentationUrl });
-        setTvPromptMessage('Choose your TV or cast target from the share menu. You can keep using this phone after playback starts.');
-        return;
-      }
-      setTvPromptMessage('This browser cannot start a TV session directly. Copy the viewing link and open it on the TV, or use your device’s Cast/AirPlay menu.');
+      return;
+    }
+    await startTvPagePresentation();
+  };
+
+  const shareTvPresentationLink = async () => {
+    if (!tvPresentationUrl) return;
+    if (!navigator.share) {
+      setTvPromptMessage('Sharing is not available here. Copy the link below or open your device’s screen mirroring controls.');
+      return;
+    }
+    try {
+      await navigator.share({ title: 'Watch on TV', text: 'Open this IcanEra video on your TV', url: tvPresentationUrl });
+      setTvPromptMessage('Choose a TV or casting app from the share sheet if available, or open the link in the TV browser.');
     } catch (error) {
-      if (error?.name !== 'AbortError') setTvPromptMessage(error?.message || 'Could not start the TV connection. Copy the viewing link and open it on the TV instead.');
+      if (error?.name !== 'AbortError') setTvPromptMessage('Could not share the viewing link. Copy it below or use screen mirroring.');
     }
   };
 
@@ -716,7 +812,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       await navigator.clipboard.writeText(tvPresentationUrl);
       setTvPromptMessage('Viewing link copied. Open it on the TV; the phone can continue on other pages.');
     } catch (_) {
-      setTvPromptMessage('Copy was blocked by the browser. You can select and copy this viewing link.');
+      setTvPromptMessage('Copy was blocked. Tap the link below to select it, then copy and open it on the TV.');
     }
   };
 
@@ -1075,12 +1171,12 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       ), document.body)}
       {tvPromptOpen && createPortal((
         <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setTvPromptOpen(false)}>
-          <section role="dialog" aria-modal="true" aria-labelledby="watch-target-title" className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
+          <section role="dialog" aria-modal="true" aria-labelledby="watch-target-title" className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300">Continue watching</p>
                 <h3 id="watch-target-title" className="mt-1 text-lg font-bold">Phone or TV?</h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">Connect the current video to a TV, then keep using this phone for IcanEra or other pages.</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">Try a direct screen connection, open the video as a TV page, or share its link. TV support varies by device, so screen mirroring is available as a fallback.</p>
               </div>
               <button type="button" onClick={() => setTvPromptOpen(false)} className="rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Close watch options"><X className="h-4 w-4" /></button>
             </div>
@@ -1088,10 +1184,23 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
               <button type="button" onClick={connectActiveToTv} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-cyan-500 px-3 text-sm font-bold text-slate-950 hover:bg-cyan-400"><Monitor className="h-4 w-4" /> Connect to TV</button>
               <button type="button" onClick={openActiveOnPhone} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-sm font-semibold text-white hover:bg-white/10"><PlayCircle className="h-4 w-4" /> {activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image' ? 'Open Updates' : 'Open Pitchin'}</button>
             </div>
-            {tvPresentationUrl && <button type="button" onClick={copyTvPresentationLink} className="mt-2 min-h-10 w-full rounded-lg bg-white/[0.05] px-3 text-xs font-semibold text-slate-200 hover:bg-white/10">Copy TV viewing link</button>}
+            {tvPresentationUrl && (
+              <>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button type="button" onClick={startTvPagePresentation} className="min-h-10 rounded-lg bg-white/[0.05] px-2 text-xs font-semibold text-slate-200 hover:bg-white/10">Open TV page picker</button>
+                  <button type="button" onClick={shareTvPresentationLink} className="min-h-10 rounded-lg bg-white/[0.05] px-2 text-xs font-semibold text-slate-200 hover:bg-white/10">Share viewing link</button>
+                </div>
+                <input readOnly value={tvPresentationUrl} onFocus={(event) => event.target.select()} onClick={(event) => event.currentTarget.select()} className="mt-2 min-h-9 w-full rounded-lg border border-white/10 bg-black/25 px-2.5 text-[10px] text-slate-300 outline-none" aria-label="TV viewing link" />
+                <button type="button" onClick={copyTvPresentationLink} className="mt-1 min-h-9 w-full rounded-lg bg-white/[0.05] px-3 text-xs font-semibold text-slate-200 hover:bg-white/10">Copy TV viewing link</button>
+              </>
+            )}
             {tvPromptMessage && <p role="status" className="mt-3 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.05] p-2.5 text-xs leading-relaxed text-cyan-100">{tvPromptMessage}</p>}
-            {tvConnected && <p className="mt-2 text-[10px] text-emerald-300">TV session connected · use the TV remote to browse its page.</p>}
+            {tvConnected && <p className="mt-2 text-[10px] text-emerald-300">Screen connection is active.</p>}
             {activeEntry?.type === 'camera' && <p className="mt-3 text-[10px] leading-relaxed text-slate-500">Camera feeds open on TV through your shared camera page, with the password and expiry you choose.</p>}
+            <details className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2">
+              <summary className="cursor-pointer text-[11px] font-semibold text-slate-300">Screen not listed? See other ways</summary>
+              <p className="mt-2 text-[10px] leading-relaxed text-slate-400">{getScreenMirroringHelp()} If the TV is not listed, check that both devices can reach the same local network.</p>
+            </details>
           </section>
         </div>
       ), document.body)}
