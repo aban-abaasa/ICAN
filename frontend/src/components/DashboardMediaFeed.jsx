@@ -251,8 +251,8 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
 
       <div className="absolute bottom-3 right-2 z-30 flex flex-col gap-1.5 sm:right-3">
         {(entry.type === 'pitch' || entry.type === 'status-video' || (entry.type === 'camera' && !isPhoneCamera && !isEmbed) || (isLive && liveState?.role === 'watching')) && (
-          <button type="button" onClick={onToggleMute} className={`flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur ${soundBlocked ? 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(252,211,77,.6)]' : ''}`} aria-label={soundBlocked ? 'Autoplay is muted; tap to enable sound' : muted ? 'Turn sound on' : 'Mute'} title={soundBlocked ? 'Tap to enable sound after autoplay was blocked' : muted ? 'Turn sound on' : 'Mute'}>
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          <button type="button" onClick={onToggleMute} className={`flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white/90 backdrop-blur transition-colors hover:bg-black/55 hover:text-white ${soundBlocked ? 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(252,211,77,.6)]' : ''}`} aria-label={soundBlocked ? 'Autoplay is muted; tap to enable sound' : muted ? 'Turn sound on' : 'Mute'} title={soundBlocked ? 'Tap to enable sound after autoplay was blocked' : muted ? 'Turn sound on' : 'Mute'}>
+            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
         )}
         {isLive && liveState?.role === 'watching' && (
