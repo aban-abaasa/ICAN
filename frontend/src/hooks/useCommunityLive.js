@@ -74,6 +74,7 @@ export const useCommunityLive = ({
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
   const [endReason, setEndReason] = useState(''); // 'ended' | 'error' | ''
+  const [joinedPresenceKey, setJoinedPresenceKey] = useState('');
 
   const roleRef = useRef('idle');
   const selfIdRef = useRef(selfId);
@@ -145,7 +146,12 @@ export const useCommunityLive = ({
   // track a single implicit broadcaster, which is what made a second person
   // going live blocked/overwrite the first.
   useEffect(() => {
-    if (!selfId || !scope) return undefined;
+    setJoinedPresenceKey('');
+    if (!selfId || !scope) {
+      return undefined;
+    }
+    const presenceKey = JSON.stringify([selfId, scope]);
+    let cancelled = false;
     const channel = supabase.channel(presenceChannelFor(scope), { config: { presence: { key: selfId } } });
 
     const syncFromState = () => {
@@ -184,10 +190,13 @@ export const useCommunityLive = ({
       }
     };
 
-    channel.on('presence', { event: 'sync' }, syncFromState).subscribe();
+    channel.on('presence', { event: 'sync' }, syncFromState).subscribe((status) => {
+      if (!cancelled && status === 'SUBSCRIBED') setJoinedPresenceKey(presenceKey);
+    });
     presenceChannelRef.current = channel;
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
       if (presenceChannelRef.current === channel) presenceChannelRef.current = null;
     };
@@ -584,6 +593,7 @@ export const useCommunityLive = ({
     canShareScreen,
     elapsed,
     error,
+    scopeReady: Boolean(selfId && scope) && joinedPresenceKey === JSON.stringify([selfId, scope]),
     endReason,
     canBroadcast: Boolean(canBroadcast) && role === 'idle',
     // Generic "is there anything to watch" gate. Callers deciding whether to

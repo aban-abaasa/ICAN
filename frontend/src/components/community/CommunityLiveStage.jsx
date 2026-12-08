@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, MessageCircle, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff, Send, SwitchCamera, ThumbsUp, Video, VideoOff, X } from 'lucide-react';
+import { Eye, MessageCircle, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff, Send, Share2, SwitchCamera, ThumbsUp, Video, VideoOff, X } from 'lucide-react';
 import { Linkify } from '../../utils/linkify';
 
 const formatElapsed = (seconds) => {
@@ -114,7 +114,7 @@ const LiveChatDrawer = ({ messages, onLike, draft, onDraftChange, onSend, sendin
  * in ChatWidget.jsx — same one-tap takeover, just labeled for whichever
  * audience `live` (a useCommunityLive instance) is scoped to.
  */
-const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftChange, onSend, sending = false, error = '', scopeLabel = 'Community' }) => {
+const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftChange, onSend, sending = false, error = '', scopeLabel = 'Community', inviteUrl = '', inviteMessage = '', onCopyInvite, onStopLive }) => {
   const videoRef = useRef(null);
   const videoWrapRef = useRef(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -223,6 +223,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
             <span className="text-xs font-bold uppercase tracking-wider text-white">Live</span>
           </div>
           <div className="flex items-center gap-2">
+            {isBroadcaster && inviteUrl && <button type="button" onClick={onCopyInvite} className="inline-flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-[10px] font-semibold text-white/90 backdrop-blur-sm hover:bg-black/60"><Share2 className="h-3 w-3" /> Invite</button>}
             <span className="flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-white/90 backdrop-blur-sm">
               <Eye className="h-3 w-3" /> {live.viewerCount}
             </span>
@@ -232,6 +233,8 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
           </div>
         </div>
 
+        {inviteMessage && isBroadcaster && <p role="status" className="absolute right-4 top-14 z-20 max-w-[calc(100%-2rem)] rounded-lg bg-black/70 px-3 py-2 text-[10px] text-white shadow-lg backdrop-blur">{inviteMessage}</p>}
+
         <div className="absolute bottom-4 left-4 max-w-[60%] rounded-lg bg-black/50 px-2.5 py-1 backdrop-blur-sm">
           <p className="truncate text-sm font-medium text-white">
             {isBroadcaster
@@ -240,7 +243,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
           </p>
         </div>
 
-        {!chatOpen && (
+        {!chatOpen && scopeLabel === 'Community' && (
           <button
             onClick={() => setChatOpen(true)}
             className="absolute bottom-4 right-4 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm transition hover:bg-black/70"
@@ -250,7 +253,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
           </button>
         )}
 
-        {chatOpen && (
+        {chatOpen && scopeLabel === 'Community' && (
           <LiveChatDrawer
             messages={messages}
             onLike={onLike}
@@ -326,7 +329,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
           label={isBroadcaster ? 'End stream' : 'Leave'}
           danger
           big
-          onClick={isBroadcaster ? live.stopLive : live.stopWatching}
+          onClick={onStopLive || (isBroadcaster ? live.stopLive : live.stopWatching)}
         />
       </div>
     </div>

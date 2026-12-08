@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MessageCircle, X, Send, Headphones, Globe, ThumbsUp, Briefcase, Shield, ArrowLeft, Radio, Expand, Minimize, Mic, Square, Trash2, Loader2, Phone, Video, Image as ImageIcon, Sparkles } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -148,6 +149,21 @@ const getSavedPosition = (hasBottomNav) => {
     if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) return saved;
   } catch (_) { /* Use the default position. */ }
   return { left: Math.max(12, window.innerWidth - 76), top: Math.max(12, window.innerHeight - (hasBottomNav ? 112 : 76)) };
+};
+
+const createPrivateLiveScope = () => {
+  const bytes = new Uint8Array(24);
+  window.crypto.getRandomValues(bytes);
+  return `community-invite:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+};
+
+const getRequestedLiveScope = () => {
+  try {
+    const candidate = new URLSearchParams(window.location.search).get('liveScope') || '';
+    return /^community-invite:[a-f0-9]{48}$/.test(candidate) ? candidate : 'community';
+  } catch (_) {
+    return 'community';
+  }
 };
 
 const ChatWidget = ({ hasBottomNav = false }) => {
@@ -645,15 +661,84 @@ const ChatWidget = ({ hasBottomNav = false }) => {
   // Community "Go Live" broadcast — independent of `channel` so a stream you
   // started keeps running (and its full-screen stage keeps showing) even if
   // you switch to another tab in the widget. Guests can watch but not go live.
+  const [communityLiveScope, setCommunityLiveScope] = useState(getRequestedLiveScope);
+  const [liveAudiencePickerOpen, setLiveAudiencePickerOpen] = useState(false);
+  const [liveAudienceChoice, setLiveAudienceChoice] = useState('public');
+  const [pendingLiveStart, setPendingLiveStart] = useState(null);
+  const [privateLiveInviteUrl, setPrivateLiveInviteUrl] = useState('');
+  const [liveInviteMessage, setLiveInviteMessage] = useState('');
   const communityLive = useCommunityLive({
     selfId: identity?.userId || identity?.authId || guestLikeKey,
     selfName: identity?.name || 'Guest',
     canBroadcast: Boolean(identity && !identity.isGuest && identity.authId),
-    scope: 'community',
+    scope: communityLiveScope,
   });
   const showCommunityLiveStage = communityLive.role === 'broadcasting' || communityLive.role === 'watching';
   const [inlineCommunityLive, setInlineCommunityLive] = useState(false);
   const [inlineJoinRequest, setInlineJoinRequest] = useState(null);
+
+  const requestCommunityLiveStart = useCallback((inline = false) => {
+    if (!inline) setInlineCommunityLive(false);
+    if (!communityLive.canBroadcast) {
+      setInlineCommunityLive(false);
+      setOpen(true);
+      setChannel('community');
+      return;
+    }
+    setLiveAudienceChoice('public');
+    setLiveInviteMessage('');
+    setLiveAudiencePickerOpen(true);
+    setPendingLiveStart({ inline });
+  }, [communityLive.canBroadcast]);
+
+  const chooseLiveAudience = (audience) => {
+    const inline = Boolean(pendingLiveStart?.inline);
+    let scope = 'community';
+    let inviteUrl = '';
+    if (audience === 'invite') {
+      scope = createPrivateLiveScope();
+      const url = new URL(window.location.href);
+      url.searchParams.set('join', 'community-live');
+      url.searchParams.set('liveScope', scope);
+      url.searchParams.delete('stream');
+      inviteUrl = url.toString();
+    }
+    setCommunityLiveScope(scope);
+    setPrivateLiveInviteUrl(inviteUrl);
+    setPendingLiveStart({ inline, scope });
+    setLiveAudiencePickerOpen(false);
+  };
+
+  useEffect(() => {
+    if (!pendingLiveStart || !communityLive.canBroadcast || !communityLive.scopeReady || communityLive.role !== 'idle') return;
+    if (communityLiveScope !== pendingLiveStart.scope) return;
+    if (pendingLiveStart.inline) setInlineCommunityLive(true);
+    communityLive.goLive();
+    setPendingLiveStart(null);
+  }, [pendingLiveStart, communityLive.canBroadcast, communityLive.scopeReady, communityLive.role, communityLive.goLive, communityLiveScope]);
+
+  const copyPrivateLiveInvite = async () => {
+    if (!privateLiveInviteUrl) return;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Private IcanEra live stream', url: privateLiveInviteUrl });
+        setLiveInviteMessage('Invite shared. Only people with this link can join.');
+      } else {
+        await navigator.clipboard.writeText(privateLiveInviteUrl);
+        setLiveInviteMessage('Invite link copied. Only people with this link can join.');
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') setLiveInviteMessage('Could not share the invite link from this browser.');
+    }
+  };
+
+  const stopCommunityLive = useCallback(() => {
+    if (communityLive.role === 'broadcasting') communityLive.stopLive();
+    else communityLive.stopWatching();
+    setCommunityLiveScope('community');
+    setPrivateLiveInviteUrl('');
+    setLiveInviteMessage('');
+  }, [communityLive.role, communityLive.stopLive, communityLive.stopWatching]);
 
   // CMMS/Trust "call all members" doesn't use this broadcast hook at all —
   // it opens the full-mesh LiveBoardroom instead (see callCmmsContact/
@@ -690,6 +775,10 @@ const ChatWidget = ({ hasBottomNav = false }) => {
   // moves into the feed so there is no second broadcast or server recording.
   useEffect(() => {
     const onOpenInline = (event) => {
+      if (event.detail?.action === 'broadcast') {
+        requestCommunityLiveStart(true);
+        return;
+      }
       setInlineCommunityLive(true);
       setInlineJoinRequest(event.detail || {});
     };
@@ -701,16 +790,16 @@ const ChatWidget = ({ hasBottomNav = false }) => {
       // The feed can be revisited to see the local camera and end the stream.
     };
     const onStopInline = () => {
-      if (communityLive.role === 'broadcasting') communityLive.stopLive();
-      else if (communityLive.role === 'watching') communityLive.stopWatching();
+      if (communityLive.role !== 'idle') stopCommunityLive();
     };
     const onControlInline = (event) => {
       if (event.detail?.action === 'mic') communityLive.toggleMic();
       if (event.detail?.action === 'camera') communityLive.toggleCam();
     };
     const onRequestState = () => {
-      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams } }));
+      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams.map((stream) => ({ ...stream, scope: communityLiveScope })) } }));
       window.dispatchEvent(new CustomEvent('ican-community-live-state', { detail: {
+        scope: communityLiveScope,
         role: communityLive.role,
         activeStream: communityLive.activeStream,
         streamId: communityLive.activeStream?.streamId || null,
@@ -733,7 +822,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
       window.removeEventListener('ican-community-live-control-inline', onControlInline);
       window.removeEventListener('ican-request-community-live-state', onRequestState);
     };
-  }, [
+  }, [requestCommunityLiveStart, stopCommunityLive, communityLiveScope,
     communityLive.role,
     communityLive.liveStreams,
     communityLive.activeStream,
@@ -756,19 +845,23 @@ const ChatWidget = ({ hasBottomNav = false }) => {
         communityLive.stopWatching();
         return;
       }
-      if (communityLive.canBroadcast) {
-        communityLive.goLive();
-      } else {
-        setInlineCommunityLive(false);
-        setOpen(true);
-      }
+      requestCommunityLiveStart(true);
       setInlineJoinRequest(null);
     } else if (inlineJoinRequest.action === 'watch' && inlineJoinRequest.streamId) {
+      if (inlineJoinRequest.scope && inlineJoinRequest.scope !== communityLiveScope) {
+        setCommunityLiveScope(inlineJoinRequest.scope);
+        return;
+      }
       if (communityLive.role === 'watching' && communityLive.activeStream?.streamId !== inlineJoinRequest.streamId) {
         communityLive.stopWatching();
         return;
       }
-      if (communityLive.role === 'idle') communityLive.watch(inlineJoinRequest.streamId);
+      if (communityLive.role === 'broadcasting' || communityLive.role === 'watching') {
+        setInlineJoinRequest(null);
+        return;
+      }
+      if (!communityLive.scopeReady || !communityLive.liveStreams.some((stream) => stream.streamId === inlineJoinRequest.streamId)) return;
+      communityLive.watch(inlineJoinRequest.streamId);
       setInlineJoinRequest(null);
     } else {
       setInlineJoinRequest(null);
@@ -778,15 +871,19 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     communityLive.role,
     communityLive.activeStream?.streamId,
     communityLive.canBroadcast,
-    communityLive.goLive,
+    communityLive.scopeReady,
+    communityLive.liveStreams,
+    communityLiveScope,
+    requestCommunityLiveStart,
     communityLive.stopWatching,
     communityLive.watch,
   ]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams } }));
+      window.dispatchEvent(new CustomEvent('ican-community-live-streams', { detail: { liveStreams: communityLive.liveStreams.map((stream) => ({ ...stream, scope: communityLiveScope })) } }));
       window.dispatchEvent(new CustomEvent('ican-community-live-state', { detail: {
+        scope: communityLiveScope,
         role: communityLive.role,
         activeStream: communityLive.activeStream,
         streamId: communityLive.activeStream?.streamId || null,
@@ -798,7 +895,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
       } }));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [communityLive.liveStreams, communityLive.role, communityLive.activeStream, communityLive.localStream, communityLive.remoteStream, communityLive.viewerCount, communityLive.micOn, communityLive.camOn]);
+  }, [communityLiveScope, communityLive.liveStreams, communityLive.role, communityLive.activeStream, communityLive.localStream, communityLive.remoteStream, communityLive.viewerCount, communityLive.micOn, communityLive.camOn]);
 
   // Tapping a "X is live" push notification (or its NOTIFICATION_CLICK
   // message from sw.js when a tab is already open — see MobileView.jsx)
@@ -828,7 +925,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
         setInlineCommunityLive(false);
         setOpen(true);
         setChannel('community');
-        setInlineJoinRequest({ action: 'broadcast', inline: false });
+        requestCommunityLiveStart(false);
         return;
       }
       setInlineCommunityLive(false);
@@ -837,7 +934,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     };
     window.addEventListener('ican-open-community-live', onOpenCommunityLive);
     return () => window.removeEventListener('ican-open-community-live', onOpenCommunityLive);
-  }, []);
+  }, [requestCommunityLiveStart]);
   useEffect(() => {
     if (!pendingCommunityJoin) return;
     setOpen(true);
@@ -1352,6 +1449,31 @@ const ChatWidget = ({ hasBottomNav = false }) => {
         onPickRingtone={handlePickRingtone}
         ringtoneName={ringtoneName}
       />
+      {liveAudiencePickerOpen && createPortal((
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" onClick={() => { setLiveAudiencePickerOpen(false); setPendingLiveStart(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="live-audience-title" className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-950 p-5 text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-rose-300"><Radio className="h-3.5 w-3.5" /> Pitchin Live</p>
+                <h2 id="live-audience-title" className="mt-1 text-lg font-bold">Who can watch?</h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">Live video streams directly to viewers. IcanEra does not record or store it.</p>
+              </div>
+              <button type="button" onClick={() => { setLiveAudiencePickerOpen(false); setPendingLiveStart(null); }} className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Cancel live setup"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-4 space-y-2">
+              <button type="button" onClick={() => setLiveAudienceChoice('public')} className={`w-full rounded-xl border p-3 text-left ${liveAudienceChoice === 'public' ? 'border-rose-400/50 bg-rose-400/10' : 'border-white/10 bg-white/[0.03]'}`}>
+                <span className="block text-sm font-semibold text-white">Public · everyone</span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-400">Anyone can find the stream in the Pitchin and Community live feeds. This is the default.</span>
+              </button>
+              <button type="button" onClick={() => setLiveAudienceChoice('invite')} className={`w-full rounded-xl border p-3 text-left ${liveAudienceChoice === 'invite' ? 'border-cyan-400/50 bg-cyan-400/10' : 'border-white/10 bg-white/[0.03]'}`}>
+                <span className="block text-sm font-semibold text-white">Private · invite link only</span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-400">Keep this live out of public feeds. Only people with the invite link can join.</span>
+              </button>
+            </div>
+            <button type="button" onClick={() => chooseLiveAudience(liveAudienceChoice)} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-rose-500 px-4 text-sm font-bold text-white hover:bg-rose-400"><Radio className="h-4 w-4" /> Start {liveAudienceChoice === 'public' ? 'public' : 'private'} live</button>
+          </section>
+        </div>
+      ), document.body)}
       {boardroom && (
         <div className="fixed inset-0 z-[1000] bg-black">
           <LiveBoardroom
@@ -1451,7 +1573,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
             <div className="flex items-center gap-1">
               {channel === 'support' && <CallButtons call={supportCall} onAudio={() => supportCall.startCall(false, 'Support team')} onVideo={() => supportCall.startCall(true, 'Support team')} onLight />}
               {channel === 'community' && communityLive.canBroadcast && (
-                <button onClick={communityLive.goLive} className="rounded-lg p-1.5 text-white hover:bg-white/20 transition" title="Go live to Community">
+                <button onClick={() => requestCommunityLiveStart(false)} className="rounded-lg p-1.5 text-white hover:bg-white/20 transition" title="Go live to Community">
                   <Radio className="h-4 w-4" />
                 </button>
               )}
@@ -1474,6 +1596,11 @@ const ChatWidget = ({ hasBottomNav = false }) => {
               onSend={handleSendLiveChat}
               sending={liveChatSending}
               error={liveChatError}
+              scopeLabel={communityLiveScope === 'community' ? 'Community' : 'Private link'}
+              inviteUrl={privateLiveInviteUrl}
+              inviteMessage={liveInviteMessage}
+              onCopyInvite={copyPrivateLiveInvite}
+              onStopLive={stopCommunityLive}
             />
           )}
 
@@ -2034,7 +2161,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
                 )}
                 {channel === 'community' && communityLive.canBroadcast && voicePhase === 'idle' && (
                   <button
-                    onClick={communityLive.goLive}
+                    onClick={() => requestCommunityLiveStart(false)}
                     className="flex h-9 flex-shrink-0 items-center gap-1 rounded-xl bg-gradient-to-br from-red-500 to-orange-500 px-3 text-xs font-semibold text-white shadow-lg transition"
                     title="Go live to Community"
                   >

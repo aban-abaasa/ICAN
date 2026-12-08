@@ -122,9 +122,9 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
 
   const markDecodedFrame = (event) => {
     const video = event.currentTarget;
-    // loadeddata can fire while the first frame is still at t=0. Requiring a
-    // later timeupdate left the dark loading cover over valid autoplay video.
-    if (video.videoWidth > 0 && video.videoHeight > 0) {
+    // Keep the thumbnail visible through black intro frames and reveal the
+    // video after playback has actually advanced.
+    if (video.videoWidth > 0 && video.videoHeight > 0 && (video.currentTime >= 0.75 || (video.duration > 0 && video.duration <= 0.75))) {
       setVideoReady(true);
     }
   };
@@ -233,9 +233,9 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
         {isLive && <span className={`inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-1 text-white ${sideBySide ? 'text-[8px]' : 'text-[10px]'}`}><Eye className="h-3 w-3" /> {liveState?.viewerCount || entry.viewerCount || 0}</span>}
       </div>
 
-      {entry.type === 'camera' && onOpenViewer && (
-        <button type="button" onClick={onOpenViewer} className="absolute right-2 top-10 z-30 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-black/65 px-2.5 text-[10px] font-semibold text-white backdrop-blur hover:bg-black/80" aria-label={`Open ${displayName} in the Pitchin feed`}>
-          <PlayCircle className="h-3.5 w-3.5 text-cyan-200" /> Watch
+      {(entry.type === 'camera' || entry.type === 'community-live') && onOpenViewer && (
+        <button type="button" onClick={onOpenViewer} className={`absolute right-2 top-10 z-30 inline-flex min-h-8 items-center gap-1.5 rounded-full px-2.5 text-[10px] font-semibold text-white backdrop-blur hover:bg-black/80 ${isLive ? 'bg-rose-600/80' : 'bg-black/65'}`} aria-label={`Open ${displayName} in the Pitchin feed`}>
+          <PlayCircle className="h-3.5 w-3.5 text-cyan-100" /> Watch
         </button>
       )}
 
@@ -362,7 +362,8 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const entries = useMemo(() => {
     const result = [];
     if (liveState?.role === 'broadcasting') {
-      result.push({ id: `community-live:${liveState.streamId || 'mine'}`, type: 'community-live', title: 'You are live to the Community', subtitle: 'Live video is streamed directly; it is not saved on a server.', viewerCount: liveState.viewerCount || 0, streamId: liveState.streamId });
+      const isPublicLive = (liveState.scope || 'community') === 'community';
+      result.push({ id: `community-live:${liveState.streamId || 'mine'}`, type: 'community-live', title: isPublicLive ? 'You are live to the Community' : 'Your private live stream', subtitle: isPublicLive ? 'Public live video · streamed directly · not saved on a server.' : 'Invite-link live video · streamed directly · not saved on a server.', viewerCount: liveState.viewerCount || 0, streamId: liveState.streamId, scope: liveState.scope || 'community' });
     }
     const pitchEntries = pitches.map((pitch) => ({
       id: `pitch:${pitch.id}`,
@@ -381,7 +382,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       subtitle: 'IcanEra update',
       statusId: status.id,
     }));
-    const liveEntries = liveStreams.flatMap((stream) => {
+    const liveEntries = [...liveStreams].sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0)).flatMap((stream) => {
       if (liveState?.role === 'broadcasting' && stream.streamId === liveState.streamId) return [];
       return [{
         id: `community-live:${stream.streamId}`,
@@ -390,6 +391,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
         subtitle: 'Tap to watch the live stream',
         viewerCount: stream.viewerCount || 0,
         streamId: stream.streamId,
+        scope: stream.scope || 'community',
       }];
     });
     const cameraEntries = cameraSources.map((camera) => ({
@@ -405,7 +407,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     }));
     // Mix each source into one For You stream. It makes updates, lives, and
     // the user's cameras reachable near the top even when there are many pitches.
-    const groups = [pitchEntries, statusEntries, liveEntries, cameraEntries];
+    const groups = [liveEntries, pitchEntries, statusEntries, cameraEntries];
     const rounds = Math.max(...groups.map((group) => group.length), 0);
     for (let round = 0; round < rounds; round += 1) {
       groups.forEach((group) => { if (group[round]) result.push(group[round]); });
@@ -478,7 +480,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   useEffect(() => {
     if (activeEntry?.type === 'community-live' && activeEntry.streamId) {
       window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
-        detail: { action: 'watch', streamId: activeEntry.streamId },
+        detail: { action: 'watch', streamId: activeEntry.streamId, scope: activeEntry.scope || liveState?.scope || 'community' },
       }));
     } else if (liveState?.role === 'watching') {
       window.dispatchEvent(new CustomEvent('ican-close-community-live-inline'));
@@ -660,7 +662,8 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
     else if ((activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') && activeEntry.statusId) path = `/status/${encodeURIComponent(activeEntry.statusId)}`;
     else if (activeEntry?.type === 'community-live') {
       const streamParam = activeEntry.streamId ? `&stream=${encodeURIComponent(activeEntry.streamId)}` : '';
-      path = `/?join=community-live${streamParam}`;
+      const scopeParam = activeEntry.scope && activeEntry.scope !== 'community' ? `&liveScope=${encodeURIComponent(activeEntry.scope)}` : '';
+      path = `/?join=community-live${streamParam}${scopeParam}`;
     }
     setTvPresentationUrl(path ? new URL(path, window.location.origin).toString() : '');
     setTvPromptMessage('');
@@ -713,7 +716,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
 
   const openActiveOnPhone = () => {
     setTvPromptOpen(false);
-    if (activeEntry?.type === 'camera') openPitchinViewer(activeIndex);
+    if (activeEntry?.type === 'camera' || activeEntry?.type === 'community-live') openPitchinViewer(activeIndex);
     else if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
     else onOpenPitchin?.();
   };
@@ -797,13 +800,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
             Pitchin{sideBySide && <span className="hidden min-[440px]:inline"> · For You</span>}{!sideBySide && ' · For You'}
           </h2>
           <span className={`${sideBySide ? 'hidden min-[440px]:inline-flex' : 'inline-flex'} h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-emerald-400`} title="Autoplay feed" />
+          {liveStreams.length > 0 && <span className="inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[8px] font-bold text-rose-200"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />{liveStreams.length} LIVE</span>}
         </div>
         <div className="flex flex-shrink-0 items-center gap-0.5">
+          {user?.id && liveState?.role !== 'broadcasting' && <button type="button" onClick={openCommunityLive} className={`inline-flex items-center justify-center gap-1 rounded-full bg-rose-500/15 text-[9px] font-bold text-rose-200 hover:bg-rose-500/25 ${sideBySide ? 'h-7 w-7 px-0 min-[440px]:h-auto min-[440px]:w-auto min-[440px]:px-2 min-[440px]:py-1' : 'px-2 py-1'}`} title="Go live publicly or invite viewers" aria-label="Go live publicly or invite viewers"><Radio className="h-3.5 w-3.5" /><span className={sideBySide ? 'hidden min-[440px]:inline' : 'inline'}>Live</span></button>}
           <button type="button" onClick={openTvPrompt} className={`flex items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Choose phone or TV" aria-label="Choose where to watch"><Monitor className="h-4 w-4" /></button>
           <button type="button" onClick={() => { connectAfterShareRef.current = false; setCameraManagerOpen(true); }} className={`items-center justify-center gap-1 rounded-full text-[10px] font-semibold text-cyan-200 hover:bg-white/10 ${sideBySide ? 'flex h-7 w-7 px-0 min-[420px]:h-auto min-[420px]:w-auto min-[420px]:px-2 min-[420px]:py-1' : 'inline-flex px-2 py-1'}`} aria-label="Manage cameras">
             <Camera className="h-3.5 w-3.5" /> <span className={sideBySide ? 'hidden min-[420px]:inline' : 'hidden min-[360px]:inline'}>Cameras</span>{cameraSources.length > 0 && <span className={`${sideBySide ? 'hidden min-[420px]:inline' : 'inline'} tabular-nums`}>{cameraSources.length}</span>}
           </button>
-          {user?.id && liveState?.role !== 'broadcasting' && !sideBySide && <button type="button" onClick={openCommunityLive} className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/25" aria-label="Go live to Community"><Radio className="h-3.5 w-3.5" /> <span className="hidden min-[420px]:inline">Go live</span></button>}
         </div>
       </div>
 
