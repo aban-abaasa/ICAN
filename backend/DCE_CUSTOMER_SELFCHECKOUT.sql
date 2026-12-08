@@ -257,6 +257,7 @@ DECLARE
   v_cust_name    TEXT;
   v_cust_phone   TEXT;
   v_supermarket_id UUID;
+  v_tax_included BOOLEAN := TRUE;
   v_store_owner_id UUID;
   v_merchant_name  TEXT;
 BEGIN
@@ -292,6 +293,7 @@ BEGIN
     SELECT
       p.selling_price AS selling_price,
       p.tax_rate AS tax_rate,
+      p.tax_included AS tax_included,
       p.supermarket_id AS supermarket_id,
       p.name AS product_name,
       p.sku AS product_sku
@@ -316,10 +318,17 @@ BEGIN
       RAISE EXCEPTION 'All checkout items must belong to the same supermarket';
     END IF;
 
+    SELECT COALESCE(v_product.tax_included, s.tax_included, TRUE) INTO v_tax_included
+    FROM public.supermarkets s WHERE s.id = v_supermarket_id;
+
     v_unit_price := v_product.selling_price;
     v_tax_rate   := v_product.tax_rate;
-    v_tax_amount := ROUND(v_unit_price * v_qty * (v_tax_rate / 100), 2);
-    v_line_total := ROUND(v_unit_price * v_qty + v_tax_amount, 2);
+    v_tax_amount := CASE WHEN v_tax_rate > 0 THEN
+      CASE WHEN v_tax_included
+        THEN ROUND((v_unit_price * v_qty) - ((v_unit_price * v_qty) / (1 + v_tax_rate / 100)), 2)
+        ELSE ROUND(v_unit_price * v_qty * (v_tax_rate / 100), 2)
+      END ELSE 0 END;
+    v_line_total := ROUND(v_unit_price * v_qty + CASE WHEN v_tax_included THEN 0 ELSE v_tax_amount END, 2);
 
     -- Stock check
     IF NOT EXISTS (
@@ -351,7 +360,8 @@ BEGIN
       'quantity',   v_qty,
       'unit_price', v_unit_price,
       'tax_rate',   v_tax_rate,
-      'line_total', v_line_total
+      'line_total', v_line_total,
+      'tax_included', v_tax_included
     );
   END LOOP;
 
@@ -431,7 +441,7 @@ BEGIN
     (item->>'unit_price')::DECIMAL,
     (item->>'quantity')::DECIMAL,
     (item->>'line_total')::DECIMAL,
-    TRUE,
+    COALESCE((item->>'tax_included')::BOOLEAN, TRUE),
     (item->>'tax_rate')::DECIMAL / 100 *
       (item->>'unit_price')::DECIMAL * (item->>'quantity')::DECIMAL
   FROM jsonb_array_elements(v_snapshot) item

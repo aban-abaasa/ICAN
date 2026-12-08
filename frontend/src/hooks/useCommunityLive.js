@@ -91,6 +91,7 @@ export const useCommunityLive = ({
   const [error, setError] = useState('');
   const [endReason, setEndReason] = useState(''); // 'ended' | 'error' | ''
   const [joinedPresenceKey, setJoinedPresenceKey] = useState('');
+  const [presenceRetryCount, setPresenceRetryCount] = useState(0);
   const remoteStreamRef = useRef(null);
 
   const roleRef = useRef('idle');
@@ -126,6 +127,12 @@ export const useCommunityLive = ({
   const clearViewerConnectTimeout = () => {
     if (viewerConnectTimeoutRef.current) { clearTimeout(viewerConnectTimeoutRef.current); viewerConnectTimeoutRef.current = null; }
   };
+
+  const retryDiscovery = useCallback(() => {
+    setError('');
+    setJoinedPresenceKey('');
+    setPresenceRetryCount((count) => count + 1);
+  }, []);
 
   const clearBroadcastConnectTimeout = () => {
     if (broadcastConnectTimeoutRef.current) { clearTimeout(broadcastConnectTimeoutRef.current); broadcastConnectTimeoutRef.current = null; }
@@ -226,7 +233,7 @@ export const useCommunityLive = ({
       }
     };
 
-    channel.on('presence', { event: 'sync' }, syncFromState).subscribe((status) => {
+    channel.on('presence', { event: 'sync' }, syncFromState).subscribe((status, channelError) => {
       if (cancelled) return;
       if (status === 'SUBSCRIBED') {
         setJoinedPresenceKey(presenceKey);
@@ -251,6 +258,7 @@ export const useCommunityLive = ({
           });
         }
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        console.warn('[useCommunityLive] presence channel status:', status, channelError || 'No additional Realtime error details');
         setJoinedPresenceKey('');
         setError('Live discovery could not connect. Check the internet connection and try again.');
         if (roleRef.current === 'broadcasting') resetToIdle('error');
@@ -264,7 +272,7 @@ export const useCommunityLive = ({
       removeChannelSafely(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selfId, scope]);
+  }, [selfId, scope, presenceRetryCount]);
 
   const send = useCallback((event, payload) => {
     if (!signalChannelRef.current) return;
@@ -336,8 +344,19 @@ export const useCommunityLive = ({
     } catch (err) {
       if (broadcastAttemptRef.current !== broadcastAttempt) return;
       roleRef.current = 'idle';
-      const mediaLabel = captureAudio ? 'camera/microphone' : 'camera';
-      setError(err?.name === 'NotAllowedError' ? `${mediaLabel[0].toUpperCase()}${mediaLabel.slice(1)} permission denied` : `Could not access ${mediaLabel}`);
+      const mediaLabel = captureAudio ? 'camera and microphone' : 'camera';
+      const mediaLabelCapitalized = captureAudio ? 'Camera and microphone' : 'Camera';
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setError(`${mediaLabelCapitalized} access was denied. Allow access in your browser and try again.`);
+      } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+        setError(captureAudio ? 'No camera or microphone was found. Connect a camera and microphone, then try again.' : 'No camera was found. Connect a camera, then try again.');
+      } else if (err?.name === 'NotReadableError') {
+        setError(`The ${mediaLabel} ${captureAudio ? 'are' : 'is'} already in use. Close other apps using ${captureAudio ? 'them' : 'it'} and retry.`);
+      } else if (!navigator.mediaDevices?.getUserMedia) {
+        setError('Camera access is unavailable in this browser. Open IcanEra over HTTPS on a device with a camera.');
+      } else {
+        setError(`Could not access the ${mediaLabel}. Check that it is connected and try again.`);
+      }
       return;
     }
     if (broadcastAttemptRef.current !== broadcastAttempt) {
@@ -774,6 +793,7 @@ export const useCommunityLive = ({
     error,
     scopeReady: Boolean(selfId && scope) && joinedPresenceKey === JSON.stringify([selfId, scope]),
     endReason,
+    retryDiscovery,
     canBroadcast: Boolean(canBroadcast) && role === 'idle',
     // Generic "is there anything to watch" gate. Callers deciding whether to
     // *auto*-join should check liveStreams.length === 1 instead — forcing a

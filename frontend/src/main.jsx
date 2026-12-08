@@ -252,7 +252,8 @@ const renderRegularApp = () => (
   </ThemeProvider>
 );
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+const appRoot = ReactDOM.createRoot(document.getElementById('root'));
+const renderApp = () => appRoot.render(
   <React.StrictMode>
     <AppErrorBoundary>
       <Suspense fallback={<Loading />}>
@@ -302,15 +303,52 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   </React.StrictMode>,
 );
 
-// The production PWA caches app assets for offline use. Keep it disabled in
-// Vite development: a cached bundle can otherwise preserve old environment
-// variables after .env changes and make Supabase look unconfigured.
-if (import.meta.env.DEV && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations()
-    .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
-    .then(() => console.info('[PWA] Service workers disabled for local development.'))
-    .catch((error) => console.warn('[PWA] Could not disable local service worker:', error));
-}
+// The production PWA caches app assets for offline use. In Vite development,
+// wait for any old worker to unregister before rendering, clear this app's
+// offline cache, then reload once if the current page was worker-controlled.
+// That prevents stale React chunks from being mixed with the fresh Vite bundle.
+const DEV_SW_RELOAD_KEY = 'icanera-dev-sw-reloaded';
+const startApp = async () => {
+  if (import.meta.env.DEV && 'serviceWorker' in navigator) {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      const wasControlled = Boolean(navigator.serviceWorker.controller);
+      await Promise.all(registrations.map((registration) => registration.unregister()));
+
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        await Promise.all(
+          cacheNames
+            .filter((name) => name.startsWith('ican-era-'))
+            .map((name) => caches.delete(name)),
+        );
+      }
+
+      if (wasControlled || registrations.length > 0) {
+        let shouldReload = false;
+        try {
+          shouldReload = sessionStorage.getItem(DEV_SW_RELOAD_KEY) !== '1';
+          if (shouldReload) sessionStorage.setItem(DEV_SW_RELOAD_KEY, '1');
+        } catch { /* blocked storage: continue after clearing the worker/cache */ }
+
+        if (shouldReload) {
+          window.location.reload();
+          return;
+        }
+      } else {
+        try { sessionStorage.removeItem(DEV_SW_RELOAD_KEY); } catch { /* storage may be blocked */ }
+      }
+
+      console.info('[PWA] Service workers and app caches disabled for local development.');
+    } catch (error) {
+      console.warn('[PWA] Could not disable local service worker:', error);
+    }
+  }
+
+  renderApp();
+};
+
+startApp();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

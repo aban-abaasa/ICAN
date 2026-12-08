@@ -143,7 +143,7 @@ const UpdateThumbnail = ({ status, onOpen, isDarkTheme }) => {
 // Self-contained "Updates" card for the dashboard: fetches its own statuses,
 // refreshes on an interval, and never leaves a thumbnail sitting fully blank
 // -- every media state (loading/ready/broken) renders something.
-const DashboardUpdatesCard = ({ userId, sectionBorder, cardBackground, onOpenViewer, onOpenComposer, refreshToken }) => {
+const DashboardUpdatesCard = ({ userId, sectionBorder, cardBackground, onOpenViewer, onOpenComposer, refreshToken, compact = false }) => {
   const { actualTheme } = useTheme();
   const isDarkTheme = actualTheme !== 'light';
   const [statuses, setStatuses] = useState([]);
@@ -175,6 +175,65 @@ const DashboardUpdatesCard = ({ userId, sectionBorder, cardBackground, onOpenVie
     const interval = setInterval(loadStatuses, 60000);
     return () => clearInterval(interval);
   }, [loadStatuses, refreshToken]);
+
+  if (compact) {
+    const ownStatus = statuses.find((status) => status.isOwn);
+    const otherStatuses = statuses.filter((status) => !status.isOwn);
+    const renderStoryMedia = (status) => {
+      const kind = resolveMediaKind(status);
+      if (kind === 'image') {
+        return <img src={status.media_url} alt="" className="h-full w-full object-cover" loading="lazy" />;
+      }
+      if (kind === 'video') {
+        return <video src={status.media_url} muted loop autoPlay playsInline preload="metadata" className="h-full w-full object-cover" aria-hidden="true" />;
+      }
+      return (
+        <div className="flex h-full w-full items-center justify-center p-1 text-center" style={{ backgroundColor: status.background_color || '#6d28d9' }}>
+          <span className="line-clamp-3 text-[8px] font-semibold leading-tight text-white">{status.caption || 'Update'}</span>
+        </div>
+      );
+    };
+    const renderStory = (status) => {
+      const name = status.isOwn ? 'Your update' : (status.poster_full_name || 'Member');
+      return (
+        <button key={status.id} type="button" onClick={() => onOpenViewer?.(status)} className="flex w-[60px] shrink-0 flex-col items-center gap-1 text-center" aria-label={`View ${name}`}>
+          <span className="h-[54px] w-[54px] rounded-full bg-gradient-to-tr from-amber-400 via-pink-500 to-violet-600 p-[2px] shadow-sm shadow-pink-500/15">
+            <span className="block h-full w-full overflow-hidden rounded-full border-2 border-slate-950 bg-slate-900">{renderStoryMedia(status)}</span>
+          </span>
+          <span className="w-full truncate text-[9px] leading-3 text-white/80">{name}</span>
+        </button>
+      );
+    };
+
+    return (
+      <section className="border-b border-white/10 px-2 pb-2 pt-1 sm:px-3" aria-label="Community updates">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-white">Updates</h3>
+            <p className="text-[9px] text-white/45">Quick moments from your community</p>
+          </div>
+          <button type="button" onClick={() => onOpenViewer?.()} className="shrink-0 rounded-full px-2 py-1 text-[9px] font-semibold text-pink-200 hover:bg-white/10" aria-label="View all updates">
+            View all{statuses.length ? ` · ${statuses.length}` : ''}
+          </button>
+        </div>
+        <div className="-mx-2 flex snap-x snap-mandatory gap-2 overflow-x-auto px-2 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Swipe to browse updates">
+          <div className="relative w-[60px] shrink-0 snap-start">
+            <button type="button" onClick={() => ownStatus ? onOpenViewer?.(ownStatus) : onOpenComposer?.()} className="flex w-full flex-col items-center gap-1 text-center" aria-label={ownStatus ? 'View your update' : 'Create an update'}>
+              <span className={`h-[54px] w-[54px] rounded-full p-[2px] ${ownStatus ? 'bg-gradient-to-tr from-amber-400 via-pink-500 to-violet-600' : 'bg-white/15'}`}>
+                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 border-slate-950 bg-slate-900 text-pink-200">
+                  {ownStatus ? renderStoryMedia(ownStatus) : <Plus className="h-5 w-5" />}
+                </span>
+              </span>
+              <span className="w-full truncate text-[9px] leading-3 text-white/80">Your update</span>
+            </button>
+            {ownStatus && <button type="button" onClick={onOpenComposer} className="absolute right-0.5 top-[34px] flex h-5 w-5 items-center justify-center rounded-full border-2 border-slate-950 bg-blue-500 text-white shadow" aria-label="Add an update"><Plus className="h-3 w-3" /></button>}
+          </div>
+          {loading && Array.from({ length: 4 }, (_, index) => <span key={`story-skeleton-${index}`} className="h-[54px] w-[54px] shrink-0 animate-pulse rounded-full bg-white/10" />)}
+          {otherStatuses.map(renderStory)}
+        </div>
+      </section>
+    );
+  }
 
   // dash-card-pink (see index.css) instead of the passed sectionBorder/
   // cardBackground props -- those come from MobileView's creativePalette,

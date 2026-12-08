@@ -141,7 +141,7 @@ const hydratePitchesWithLiveMetrics = async (pitchList) => {
   }));
 };
 
-const Pitchin = ({ showPitchCreator, onClosePitchCreator, onOpenCreate, openBusinessProfile = false, onBusinessProfileRequestConsumed = null, navRef = null, onTabChange = null }) => {
+const Pitchin = ({ showPitchCreator, onClosePitchCreator, onOpenCreate, openBusinessProfile = false, onBusinessProfileRequestConsumed = null, openPitchId = null, onOpenPitchIdConsumed = null, navRef = null, onTabChange = null }) => {
   const [pitches, setPitches] = useState([]);
   const [filteredPitches, setFilteredPitches] = useState([]);
   // business_profile_id -> business_name, only for pitchers who currently have
@@ -235,6 +235,7 @@ const Pitchin = ({ showPitchCreator, onClosePitchCreator, onOpenCreate, openBusi
   const sideVideoObservers = useRef({}); // pitchId -> IntersectionObserver, so sidebar thumbnails only autoplay while actually scrolled into view
   const sideVideoRefCallbacks = useRef({}); // pitchId -> stable ref callback, so re-renders (e.g. live like counts) don't thrash the observer
   const viewedPitchIdsRef = useRef(new Set()); // pitch ids already counted as viewed this session, so switching back and forth doesn't inflate views_count
+  const handledOpenPitchIdRef = useRef(null);
 
   // Share-value sheet: Esc closes it and the page behind it stops scrolling.
   useEffect(() => {
@@ -753,6 +754,35 @@ const Pitchin = ({ showPitchCreator, onClosePitchCreator, onOpenCreate, openBusi
   useEffect(() => {
     if (desktopActivePitchId) recordPitchView(desktopActivePitchId);
   }, [desktopActivePitchId]);
+
+  // Dashboard Pitchin cards open this page on the exact pitch selected. The
+  // desktop theater selects it in place; the phone feed scrolls to that pitch
+  // so its native full-screen controls and interactions stay intact.
+  useEffect(() => {
+    if (!openPitchId) {
+      handledOpenPitchIdRef.current = null;
+      return;
+    }
+    if (loading || handledOpenPitchIdRef.current === String(openPitchId)) return;
+    const targetIndex = filteredPitches.findIndex((pitch) => String(pitch.id) === String(openPitchId));
+    if (targetIndex < 0) return;
+
+    const targetPitch = filteredPitches[targetIndex];
+    handledOpenPitchIdRef.current = String(openPitchId);
+    setDesktopActivePitchId(targetPitch.id);
+    setCurrentVisiblePitch(targetPitch);
+
+    if (isDesktopView) {
+      onOpenPitchIdConsumed?.(openPitchId);
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      const scrollContainer = videoScrollRef.current;
+      if (scrollContainer) scrollContainer.scrollTop = targetIndex * scrollContainer.clientHeight;
+      onOpenPitchIdConsumed?.(openPitchId);
+    });
+  }, [openPitchId, loading, filteredPitches, isDesktopView, onOpenPitchIdConsumed]);
 
   // A pitch finished publishing in the background (possibly while the creator was elsewhere): refresh the feed
   // and open the agreement setup, as used to happen straight after creating a pitch.

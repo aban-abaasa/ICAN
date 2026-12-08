@@ -22,8 +22,11 @@ export class OfflineManager {
 
   async init() {
     try {
-      // Register service worker
-      if ('serviceWorker' in navigator) {
+      // The Vite development server must never be controlled by the PWA
+      // worker: its cached bundles can mix React versions after a dependency
+      // change and break hooks. Production still gets the offline worker.
+      const isDevelopmentBuild = typeof import.meta.env !== 'undefined' && import.meta.env.DEV;
+      if (!isDevelopmentBuild && 'serviceWorker' in navigator) {
         const registration = await navigator.serviceWorker.register('/sw.js', {
           scope: '/'
         });

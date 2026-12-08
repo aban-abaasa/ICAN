@@ -84,6 +84,12 @@ const CallButtons = ({ call, onAudio, onVideo, dark = false, onLight = false, hi
 const WIDGET_POSITION_KEY = 'ican_chat_widget_position';
 const ALL_CMMS_RECIPIENTS = '__all_cmms_employees__';
 const ALL_TRUST_MEMBERS = '__all_trust_members__';
+const getPreferredCommunityLiveFacingMode = () => {
+  if (typeof navigator === 'undefined') return 'user';
+  const userAgent = navigator.userAgent || '';
+  const isMobile = Boolean(navigator.userAgentData?.mobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent);
+  return isMobile ? 'environment' : 'user';
+};
 
 // Voice notes are stored as a prefixed message body in every channel's
 // existing text column — no schema change needed on any of the four chat
@@ -672,6 +678,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     selfName: identity?.name || 'Guest',
     canBroadcast: Boolean(identity && !identity.isGuest && identity.authId),
     scope: communityLiveScope,
+    initialFacingMode: getPreferredCommunityLiveFacingMode(),
   });
   const showCommunityLiveStage = communityLive.role === 'broadcasting' || communityLive.role === 'watching';
   const [inlineCommunityLive, setInlineCommunityLive] = useState(false);
@@ -1459,7 +1466,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
               <div>
                 <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-rose-300"><Radio className="h-3.5 w-3.5" /> Pitchin Live</p>
                 <h2 id="live-audience-title" className="mt-1 text-lg font-bold">Who can watch?</h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">Live video streams directly to viewers. IcanEra does not record or store it.</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">Live video streams directly to viewers. IcanEra does not record or store it. When you start, your browser will ask for camera and microphone access; phones use the rear camera when available.</p>
               </div>
               <button type="button" onClick={() => { setLiveAudiencePickerOpen(false); setPendingLiveStart(null); }} className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Cancel live setup"><X className="h-4 w-4" /></button>
             </div>

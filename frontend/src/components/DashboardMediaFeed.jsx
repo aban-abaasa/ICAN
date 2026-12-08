@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getPitchFlowFeed } from '../services/pitchingService';
-import { fetchPublicStatusStories } from '../services/landingStatusService';
+import DashboardUpdatesCard from './DashboardUpdatesCard';
 import { createCameraSharePage, listCameraSharePages, revokeCameraSharePage } from '../services/cameraShareService';
 import useCommunityLive from '../hooks/useCommunityLive';
 import { createPhoneCameraPublisherToken, createPhoneCameraPublisherUrl, phoneCameraScopeFromToken } from '../services/phoneCameraService';
@@ -504,7 +504,7 @@ const CameraGridTile = ({ camera, active, wide = false, onOpenWide }) => {
   );
 };
 
-const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, concealed = false }) => {
+const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, onOpenStatusComposer, updatesRefreshToken, sideBySide = false, concealed = false }) => {
   const { user } = useAuth();
   const userId = user?.id || user?.email || 'guest';
   const publicLiveDiscoveryIdRef = useRef(`pitchin-live-discovery-${Math.random().toString(36).slice(2, 12)}`);
@@ -522,7 +522,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
   const recorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const [pitches, setPitches] = useState([]);
-  const [statuses, setStatuses] = useState([]);
   const [cameraSources, setCameraSources] = useState(() => readCameraSources(userId));
   const [shareCameraIds, setShareCameraIds] = useState(() => readCameraSources(userId).map((camera) => camera.id));
   const [cameraGridMode, setCameraGridMode] = useState(() => readCameraSources(userId).length > 0);
@@ -539,6 +538,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
   const [autoplaySoundBlocked, setAutoplaySoundBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [cameraManagerOpen, setCameraManagerOpen] = useState(false);
+  const [liveSetupRequested, setLiveSetupRequested] = useState(false);
   const [cameraName, setCameraName] = useState('');
   const [cameraUrl, setCameraUrl] = useState('');
   const [cameraInputType, setCameraInputType] = useState('network');
@@ -578,20 +578,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)])
-      .then(([pitchRows, statusRows]) => {
+    getPitchFlowFeed(16)
+      .then((pitchRows) => {
         if (cancelled) return;
         setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
-        setStatuses(Array.isArray(statusRows) ? statusRows : []);
       })
       .catch((error) => console.warn('[DashboardMediaFeed] Public feed could not load:', error))
       .finally(() => { if (!cancelled) setLoading(false); });
     const refresh = window.setInterval(() => {
-      Promise.all([getPitchFlowFeed(16), fetchPublicStatusStories(16)]).then(([pitchRows, statusRows]) => {
-        if (!cancelled) {
-          setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
-          setStatuses(Array.isArray(statusRows) ? statusRows : []);
-        }
+      getPitchFlowFeed(16).then((pitchRows) => {
+        if (!cancelled) setPitches(Array.isArray(pitchRows) ? pitchRows.filter((pitch) => pitch.video_url) : []);
       }).catch(() => {});
     }, 120000);
     return () => { cancelled = true; window.clearInterval(refresh); };
@@ -638,14 +634,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
       subtitle: pitch.business_name || pitch.category || 'Pitchin community',
       pitchId: pitch.id,
     }));
-    const statusEntries = statuses.map((status) => ({
-      id: `status:${status.id}`,
-      type: status.media_type === 'video' ? 'status-video' : 'status-image',
-      url: status.media_url,
-      title: status.caption || 'Community update',
-      subtitle: 'IcanEra update',
-      statusId: status.id,
-    }));
     const liveEntries = [...liveStreams].sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0)).flatMap((stream) => {
       if (liveState?.role === 'broadcasting' && stream.streamId === liveState.streamId) return [];
       return [{
@@ -669,16 +657,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
       liveScope: camera.liveScope,
       subtitle: camera.sourceType === 'phone-live' ? 'Paired phone camera · no recording' : camera.sourceType === 'internet' ? 'Internet camera · browser viewer link' : 'CCTV / NVR gateway feed · plays only when visible',
     }));
-    // Mix each source into one For You stream. It makes updates, lives, and
-    // the user's cameras reachable near the top even when there are many pitches.
-    const groups = [liveEntries, pitchEntries, statusEntries, cameraEntries];
+    // Stories have their own rail above this player; mix live streams,
+    // pitches, and the user's cameras into the For You stream below.
+    const groups = [liveEntries, pitchEntries, cameraEntries];
     const rounds = Math.max(...groups.map((group) => group.length), 0);
     for (let round = 0; round < rounds; round += 1) {
       groups.forEach((group) => { if (group[round]) result.push(group[round]); });
     }
-    if (result.length === 0) result.push({ id: 'empty', type: 'empty', title: loading ? 'Loading the community feed…' : 'Your video feed is ready', subtitle: 'Pitchin videos, updates, community lives, and your cameras appear here.' });
+    if (result.length === 0) result.push({ id: 'empty', type: 'empty', title: loading ? 'Loading the community feed…' : 'Your video feed is ready', subtitle: 'Pitchin videos, community lives, and your cameras appear here. Stories are just above.' });
     return result;
-  }, [cameraSources, liveState, liveStreams, loading, pitches, statuses]);
+  }, [cameraSources, liveState, liveStreams, loading, pitches]);
 
   useEffect(() => {
     const lastIndex = Math.max(0, entries.length - 1);
@@ -714,6 +702,16 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
     setPitchinViewerIndex(startIndex);
     setPitchinViewerOpen(true);
   }, [activeIndex, entries.length]);
+
+  const openFeedEntry = (entry, index) => {
+    if (entry?.type === 'pitch' && onOpenPitchin) {
+      setPitchinViewerOpen(false);
+      const pitchId = entry.pitchId ?? (entry.id?.startsWith('pitch:') ? entry.id.slice('pitch:'.length) : null);
+      onOpenPitchin(pitchId);
+      return;
+    }
+    openPitchinViewer(index);
+  };
 
   const openCameraWall = useCallback((cameraId = '') => {
     setCameraGridMode(true);
@@ -853,7 +851,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
     saveCameraSources(userId, next);
     setCameraName('');
     setCameraUrl('');
-    setCameraManagerOpen(false);
+    if (!liveSetupRequested) setCameraManagerOpen(false);
   };
 
   const removeCamera = (id) => {
@@ -1135,7 +1133,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
     setTvPromptOpen(false);
     if (activeEntry?.type === 'camera' || activeEntry?.type === 'community-live') openPitchinViewer(activeIndex);
     else if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
-    else onOpenPitchin?.();
+    else onOpenPitchin?.(activeEntry?.type === 'pitch' ? activeEntry.pitchId : null);
   };
 
   const revokeShareLink = async (id) => {
@@ -1194,14 +1192,22 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
   }, []);
 
   const openCommunityLive = () => {
-    window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
-      detail: { action: 'broadcast', streamId: null },
-    }));
+    connectAfterShareRef.current = false;
+    setLiveSetupRequested(true);
+    setCameraManagerOpen(true);
   };
 
   const closeCameraManager = () => {
     setCameraManagerOpen(false);
+    setLiveSetupRequested(false);
     connectAfterShareRef.current = false;
+  };
+
+  const continueToCommunityLive = () => {
+    closeCameraManager();
+    window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
+      detail: { action: 'broadcast', streamId: null },
+    }));
   };
 
   // Hide with visibility instead of unmounting so active native TV playback
@@ -1229,7 +1235,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
           </button>}
           {cameraGridMode && cameraSources.length > 0 && <button type="button" onClick={() => openCameraWall()} className={`flex items-center justify-center rounded-full text-cyan-100/90 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Open camera grid full screen" aria-label="Open camera grid full screen"><Maximize2 className="h-4 w-4" /></button>}
           <button type="button" onClick={openTvPrompt} className={`flex items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white ${sideBySide ? 'h-7 w-7' : 'h-8 w-8'}`} title="Choose phone or TV" aria-label="Choose where to watch"><Monitor className="h-4 w-4" /></button>
-          <button type="button" onClick={() => { connectAfterShareRef.current = false; setCameraManagerOpen(true); }} className={`items-center justify-center gap-1 rounded-full text-[10px] font-semibold text-cyan-200 hover:bg-white/10 ${sideBySide ? 'flex h-7 w-7 px-0 min-[420px]:h-auto min-[420px]:w-auto min-[420px]:px-2 min-[420px]:py-1' : 'inline-flex px-2 py-1'}`} aria-label="Manage cameras">
+          <button type="button" onClick={() => { connectAfterShareRef.current = false; setLiveSetupRequested(false); setCameraManagerOpen(true); }} className={`items-center justify-center gap-1 rounded-full text-[10px] font-semibold text-cyan-200 hover:bg-white/10 ${sideBySide ? 'flex h-7 w-7 px-0 min-[420px]:h-auto min-[420px]:w-auto min-[420px]:px-2 min-[420px]:py-1' : 'inline-flex px-2 py-1'}`} aria-label="Manage cameras">
             <Camera className="h-3.5 w-3.5" /> <span className={sideBySide ? 'hidden min-[420px]:inline' : 'hidden min-[360px]:inline'}>Cameras</span>{cameraSources.length > 0 && <span className={`${sideBySide ? 'hidden min-[420px]:inline' : 'inline'} tabular-nums`}>{cameraSources.length}</span>}
           </button>
         </div>
@@ -1240,6 +1246,14 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
         <button type="button" onClick={() => window.dispatchEvent(new Event('ican-retry-community-live-discovery'))} className="flex-shrink-0 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15">Retry</button>
         <button type="button" onClick={() => setLiveState((current) => current ? { ...current, error: '' } : current)} className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-white/10" aria-label="Dismiss live error"><X className="h-3 w-3" /></button>
       </div>}
+
+      <DashboardUpdatesCard
+        compact
+        userId={user?.id}
+        onOpenViewer={onOpenStatus}
+        onOpenComposer={onOpenStatusComposer}
+        refreshToken={updatesRefreshToken}
+      />
 
       <div className="relative">
         <div
@@ -1262,7 +1276,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
                 onPlaybackStarted={markAutoplaySoundStarted}
                 onNext={() => moveTo(index + 1)}
                 onOpenContent={openTvPrompt}
-                onOpenViewer={() => openPitchinViewer(index)}
+                onOpenViewer={() => openFeedEntry(entry, index)}
                 liveState={liveState}
                 liveStageRef={activeVideoRef}
               />
@@ -1382,6 +1396,11 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false, c
               </div>
               <button type="button" onClick={closeCameraManager} className="rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Close camera manager"><X className="h-4 w-4" /></button>
             </div>
+
+            {liveSetupRequested && <div className="sticky top-0 z-20 mb-3 rounded-xl border border-rose-300/20 bg-slate-950/95 p-3 shadow-lg backdrop-blur">
+              <p className="text-xs leading-relaxed text-slate-300">Connect or check your camera feeds here first. Continue when you’re ready to open the live setup.</p>
+              <button type="button" onClick={continueToCommunityLive} className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-rose-500 px-3 py-2 text-sm font-bold text-white hover:bg-rose-400"><Radio className="h-4 w-4" /> Continue to Go Live</button>
+            </div>}
 
             <form onSubmit={addCamera} className="space-y-3 rounded-xl border border-white/10 bg-white/[0.04] p-3">
               <div className="grid grid-cols-3 gap-1.5">

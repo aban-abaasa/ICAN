@@ -124,7 +124,6 @@ import { COUNTRIES } from '../constants/countries';
 import { VelocityEngine } from '../utils/velocityEngine';
 import { journeyStages, determineCurrentStage, calculateStageProgress, getNextMilestone } from '../utils/journeyStages';
 import { getSharePriceHistory, getLatestSnapshot } from '../services/pitchinShareBlockchainService';
-import DashboardUpdatesCard from './DashboardUpdatesCard';
 import { supabase } from '../lib/supabase/client';
 import { deleteTransaction, TWO_ACCOUNT_DELETE_MESSAGE } from '../services/supabaseTransactions';
 import { analyzeTransactionWithAI } from '../services/accountingAIService';
@@ -942,6 +941,7 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
   const [showProfilePanel, setShowProfilePanel] = useState(false);
   const [showPitchinPanel, setShowPitchinPanel] = useState(false);
   const [openPitchinBusinessProfile, setOpenPitchinBusinessProfile] = useState(false);
+  const [openPitchinId, setOpenPitchinId] = useState(null);
   const [showWalletPanel, setShowWalletPanel] = useState(false);
   const [mobileError, setMobileError] = useState(null);
 
@@ -1379,6 +1379,7 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
   const [profileSuccess, setProfileSuccess] = useState(null);
   const [imageError, setImageError] = useState(false);
   const [showStatusPage, setShowStatusPage] = useState(false);
+  const [openStatusId, setOpenStatusId] = useState(null);
   const [showStatusUploader, setShowStatusUploader] = useState(false);
   const [sharedContent, setSharedContent] = useState(null); // Store shared content from external apps
   const [updatesRefreshToken, setUpdatesRefreshToken] = useState(0);
@@ -5328,10 +5329,11 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
     setShowSearchModal(true);
   };
 
-  const openStatusViewer = () => {
+  const openStatusViewer = (status = null) => {
     closeHeaderPanels();
     setSelectedDetail(null);
     closeAuxiliaryOverlays();
+    setOpenStatusId(status?.id ? String(status.id) : null);
     setShowStatusPage(true);
   };
 
@@ -5963,8 +5965,13 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
           <DashboardMediaFeed
             sideBySide
             concealed={concealDashboardMedia}
-            onOpenPitchin={() => navigateTo('pitchin')}
-            onOpenStatus={() => openStatusViewer()}
+            onOpenPitchin={(pitchId) => {
+              setOpenPitchinId(pitchId ? String(pitchId) : null);
+              navigateTo('pitchin');
+            }}
+            onOpenStatus={openStatusViewer}
+            onOpenStatusComposer={openStatusComposer}
+            updatesRefreshToken={updatesRefreshToken}
           />
         </div>
       </div>
@@ -7617,18 +7624,6 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
       {/* Recent Transactions Section - Keep for backup */}
       {transactions.length > 0 && false && <RecentTransactionsCollapsible transactions={transactions} formatCurrency={formatCurrency} onOpenReceipt={setReceiptTransaction} />}
 
-      {/* ====== UPDATES SECTION - HORIZONTAL SCROLLING ====== */}
-      <div className="px-4 py-6">
-        <DashboardUpdatesCard
-          userId={authContextUser?.id || userProfile?.id}
-          sectionBorder={modePalette.sectionBorder}
-          cardBackground={modePalette.updatesCard}
-          onOpenViewer={() => openStatusViewer()}
-          onOpenComposer={openStatusComposer}
-          refreshToken={updatesRefreshToken}
-        />
-      </div>
-
       {/* ====== COMMENTED OUT - ALL SECTIONS BELOW REMOVED FOR CLEANUP ====== */}
 
       {/* ====== FIXED BOTTOM NAVIGATION - ALWAYS ON TOP ====== */}
@@ -7681,6 +7676,8 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
           <Pitchin
             openBusinessProfile={openPitchinBusinessProfile}
             onBusinessProfileRequestConsumed={() => setOpenPitchinBusinessProfile(false)}
+            openPitchId={openPitchinId}
+            onOpenPitchIdConsumed={() => setOpenPitchinId(null)}
             navRef={pitchinNavRef}
             onTabChange={(prev) => handlePanelTabChange('pitchin', prev)}
           />
@@ -8721,9 +8718,9 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
 
       {/* Status Feed Page */}
       {showStatusPage && (
-        <div className="fixed inset-0 z-[130]" onClick={() => setShowStatusPage(false)}>
+        <div className="fixed inset-0 z-[130]" onClick={() => { setShowStatusPage(false); setOpenStatusId(null); }}>
           <div className="fixed inset-0 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <StatusPage onGoBack={() => setShowStatusPage(false)} />
+            <StatusPage initialStatusId={openStatusId} onGoBack={() => { setShowStatusPage(false); setOpenStatusId(null); }} />
           </div>
         </div>
       )}
