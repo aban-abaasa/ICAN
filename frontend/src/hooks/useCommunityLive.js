@@ -41,6 +41,22 @@ const canShareScreen = typeof navigator !== 'undefined' && Boolean(navigator.med
 // recover from on its own) is given before it's treated as dead. 'failed' is
 // still terminal immediately — only 'disconnected' gets this grace period.
 const RECONNECT_GRACE_MS = 8000;
+const channelRemovalPromises = new WeakMap();
+
+// Supabase can notify subscribers synchronously while it is removing a
+// channel. Defer removal out of that callback and make each channel removal
+// idempotent so CLOSED handlers cannot recursively unsubscribe the same channel.
+const removeChannelSafely = (channel) => {
+  if (!channel) return Promise.resolve();
+  const existingRemoval = channelRemovalPromises.get(channel);
+  if (existingRemoval) return existingRemoval;
+
+  const removal = Promise.resolve()
+    .then(() => supabase.removeChannel(channel))
+    .catch(() => {});
+  channelRemovalPromises.set(channel, removal);
+  return removal;
+};
 
 // Shared prefix (not app-specific) so a scope like 'community' is the same
 // Realtime room across ICAN, digital-city-era, and mybodaguy — they already
@@ -116,10 +132,9 @@ export const useCommunityLive = ({
   };
 
   const closeSignalChannel = useCallback(() => {
-    if (signalChannelRef.current) {
-      supabase.removeChannel(signalChannelRef.current);
-      signalChannelRef.current = null;
-    }
+    const channel = signalChannelRef.current;
+    signalChannelRef.current = null;
+    return removeChannelSafely(channel);
   }, []);
 
   const teardownMedia = useCallback(() => {
@@ -245,8 +260,8 @@ export const useCommunityLive = ({
 
     return () => {
       cancelled = true;
-      supabase.removeChannel(channel);
       if (presenceChannelRef.current === channel) presenceChannelRef.current = null;
+      removeChannelSafely(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selfId, scope]);
@@ -400,7 +415,7 @@ export const useCommunityLive = ({
       })
       .subscribe(async (status) => {
         if (broadcastAttemptRef.current !== broadcastAttempt) {
-          supabase.removeChannel(channel);
+          removeChannelSafely(channel);
           return;
         }
         if (status !== 'SUBSCRIBED') {
@@ -552,7 +567,7 @@ export const useCommunityLive = ({
       })
       .subscribe(async (status) => {
         if (!isCurrentWatch()) {
-          supabase.removeChannel(channel);
+          removeChannelSafely(channel);
           return;
         }
         if (status !== 'SUBSCRIBED') {
