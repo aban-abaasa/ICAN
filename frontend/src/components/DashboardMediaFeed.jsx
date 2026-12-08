@@ -848,13 +848,6 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
           ))}
         </div>
 
-        {entries.length > 1 && (
-          <div className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1">
-            <button type="button" onClick={() => moveTo(activeIndex - 1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white" aria-label="Previous feed item"><ChevronUp className="h-4 w-4" /></button>
-            <span className="rounded-full bg-black/55 px-1.5 py-0.5 text-center text-[9px] font-semibold tabular-nums text-white">{activeIndex + 1}/{entries.length}</span>
-            <button type="button" onClick={() => moveTo(activeIndex + 1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white" aria-label="Next feed item"><ChevronDown className="h-4 w-4" /></button>
-          </div>
-        )}
       </div>
 
       {recordingError && <p className="px-3 py-1.5 text-[10px] text-amber-200">{recordingError}</p>}
