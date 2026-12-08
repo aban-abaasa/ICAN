@@ -43,7 +43,7 @@ const safeHttpsUrl = (value) => {
   }
 };
 
-const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMute, onAutoplayBlocked, onPlaybackStarted, onNext, onOpenContent, liveState, liveStageRef }) => {
+const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMute, onAutoplayBlocked, onPlaybackStarted, onNext, onOpenContent, onOpenViewer, liveState, liveStageRef }) => {
   const videoRef = useRef(null);
   const phoneViewerIdRef = useRef(`phone-camera-viewer-${Math.random().toString(36).slice(2, 12)}`);
   const attemptedPhoneStreamRef = useRef('');
@@ -207,6 +207,12 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
         {isLive && <span className={`inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-1 text-white ${sideBySide ? 'text-[8px]' : 'text-[10px]'}`}><Eye className="h-3 w-3" /> {liveState?.viewerCount || entry.viewerCount || 0}</span>}
       </div>
 
+      {entry.type === 'camera' && onOpenViewer && (
+        <button type="button" onClick={onOpenViewer} className="absolute right-2 top-10 z-30 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-black/65 px-2.5 text-[10px] font-semibold text-white backdrop-blur hover:bg-black/80" aria-label={`Open ${displayName} in the Pitchin feed`}>
+          <PlayCircle className="h-3.5 w-3.5 text-cyan-200" /> Watch
+        </button>
+      )}
+
       <div className={`absolute inset-x-0 bottom-0 z-20 p-3 sm:p-4 ${sideBySide ? 'pr-10' : ''}`}>
         <div className="min-w-0">
           <p className={`line-clamp-2 break-words font-bold leading-snug drop-shadow ${sideBySide ? 'text-[10px]' : 'text-sm sm:text-base'}`}>{displayName}</p>
@@ -236,13 +242,20 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   const userId = user?.id || user?.email || 'guest';
   const feedRef = useRef(null);
   const activeIndexRef = useRef(0);
+  const pitchinViewerFeedRef = useRef(null);
+  const pitchinViewerStartIndexRef = useRef(0);
   const recorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const [pitches, setPitches] = useState([]);
   const [statuses, setStatuses] = useState([]);
   const [cameraSources, setCameraSources] = useState(() => readCameraSources(userId));
   const [activeIndex, setActiveIndex] = useState(0);
-  const [muted, setMuted] = useState(false);
+  const [pitchinViewerOpen, setPitchinViewerOpen] = useState(false);
+  const [pitchinViewerIndex, setPitchinViewerIndex] = useState(0);
+  // Start muted so browser autoplay policies allow the first video frame to
+  // play in the dashboard card. Viewers can turn sound on with the speaker
+  // button after playback has started.
+  const [muted, setMuted] = useState(true);
   const [autoplaySoundBlocked, setAutoplaySoundBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [cameraManagerOpen, setCameraManagerOpen] = useState(false);
@@ -386,6 +399,56 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
   }, [liveState?.role]);
 
   const activeEntry = entries[activeIndex] || entries[0];
+
+  const openPitchinViewer = useCallback((index = activeIndex) => {
+    const startIndex = Math.max(0, Math.min(entries.length - 1, index));
+    pitchinViewerStartIndexRef.current = startIndex;
+    setPitchinViewerIndex(startIndex);
+    setPitchinViewerOpen(true);
+  }, [activeIndex, entries.length]);
+
+  const movePitchinViewerTo = useCallback((index) => {
+    const node = pitchinViewerFeedRef.current;
+    const nextIndex = ((index % entries.length) + entries.length) % entries.length;
+    if (node) node.scrollTo({ top: nextIndex * node.clientHeight, behavior: 'smooth' });
+    setPitchinViewerIndex(nextIndex);
+    setActiveIndex(nextIndex);
+    const dashboardNode = feedRef.current;
+    if (dashboardNode) dashboardNode.scrollTo({ top: nextIndex * dashboardNode.clientHeight, behavior: 'smooth' });
+  }, [entries.length]);
+
+  const onScrollPitchinViewer = useCallback(() => {
+    const node = pitchinViewerFeedRef.current;
+    if (!node) return;
+    const nextIndex = Math.max(0, Math.min(entries.length - 1, Math.round(node.scrollTop / node.clientHeight)));
+    setPitchinViewerIndex((current) => current === nextIndex ? current : nextIndex);
+    setActiveIndex((current) => current === nextIndex ? current : nextIndex);
+    const dashboardNode = feedRef.current;
+    if (dashboardNode && Math.round(dashboardNode.scrollTop / dashboardNode.clientHeight) !== nextIndex) {
+      dashboardNode.scrollTop = nextIndex * dashboardNode.clientHeight;
+    }
+  }, [entries.length]);
+
+  useEffect(() => {
+    if (!pitchinViewerOpen) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const node = pitchinViewerFeedRef.current;
+      if (node) node.scrollTop = pitchinViewerStartIndexRef.current * node.clientHeight;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pitchinViewerOpen]);
+
+  useEffect(() => {
+    if (!pitchinViewerOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setPitchinViewerOpen(false);
+      else if (event.key === 'ArrowDown') movePitchinViewerTo(pitchinViewerIndex + 1);
+      else if (event.key === 'ArrowUp') movePitchinViewerTo(pitchinViewerIndex - 1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pitchinViewerOpen, pitchinViewerIndex, movePitchinViewerTo]);
+
   useEffect(() => {
     if (activeEntry?.type === 'community-live' && activeEntry.streamId) {
       window.dispatchEvent(new CustomEvent('ican-open-community-live-inline', {
@@ -624,7 +687,8 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
 
   const openActiveOnPhone = () => {
     setTvPromptOpen(false);
-    if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
+    if (activeEntry?.type === 'camera') openPitchinViewer(activeIndex);
+    else if (activeEntry?.type === 'status-video' || activeEntry?.type === 'status-image') onOpenStatus?.();
     else onOpenPitchin?.();
   };
 
@@ -729,7 +793,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
             <div key={entry.id} className="relative h-full w-full snap-start">
               <FeedEntry
                 entry={entry}
-                active={index === activeIndex}
+                active={index === activeIndex && !pitchinViewerOpen}
                 muted={muted}
                 soundBlocked={index === activeIndex && autoplaySoundBlocked}
                 sideBySide={sideBySide}
@@ -738,6 +802,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
                 onPlaybackStarted={markAutoplaySoundStarted}
                 onNext={() => moveTo(index + 1)}
                 onOpenContent={openTvPrompt}
+                onOpenViewer={() => openPitchinViewer(index)}
                 liveState={liveState}
                 liveStageRef={activeVideoRef}
               />
@@ -767,6 +832,53 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
       </div>
 
       {recordingError && <p className="px-3 py-1.5 text-[10px] text-amber-200">{recordingError}</p>}
+
+      {pitchinViewerOpen && createPortal((
+        <div role="dialog" aria-modal="true" aria-label="Pitchin video feed" className="fixed inset-0 z-[1300] flex h-[100dvh] flex-col overflow-hidden bg-[#080b14] text-white">
+          <header className="flex min-h-12 flex-shrink-0 items-center justify-between border-b border-white/10 bg-slate-950/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+            <div className="flex min-w-0 items-center gap-2">
+              <PlayCircle className="h-4 w-4 flex-shrink-0 text-blue-400" />
+              <span className="truncate text-[11px] font-bold uppercase tracking-[0.16em] text-slate-200">Pitchin · For You</span>
+            </div>
+            <button type="button" onClick={() => setPitchinViewerOpen(false)} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" aria-label="Close Pitchin feed"><X className="h-4 w-4" /></button>
+          </header>
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={pitchinViewerFeedRef}
+              onScroll={onScrollPitchinViewer}
+              className="h-full w-full snap-y snap-mandatory overflow-y-auto overscroll-contain scroll-smooth"
+              style={{ touchAction: 'pan-y', scrollbarWidth: 'none' }}
+              aria-label="Swipe up or down to browse Pitchin videos and camera feeds"
+            >
+              {entries.map((entry, index) => (
+                <div key={`pitchin-viewer:${entry.id}`} className="h-full w-full snap-start">
+                  <FeedEntry
+                    entry={entry}
+                    active={index === pitchinViewerIndex && pitchinViewerOpen}
+                    muted={muted}
+                    soundBlocked={index === pitchinViewerIndex && autoplaySoundBlocked}
+                    sideBySide={false}
+                    onToggleMute={toggleFeedSound}
+                    onAutoplayBlocked={markAutoplaySoundBlocked}
+                    onPlaybackStarted={markAutoplaySoundStarted}
+                    onNext={() => movePitchinViewerTo(index + 1)}
+                    onOpenContent={openTvPrompt}
+                    liveState={liveState}
+                    liveStageRef={activeVideoRef}
+                  />
+                </div>
+              ))}
+            </div>
+            {entries.length > 1 && (
+              <div className="absolute right-2 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5">
+                <button type="button" onClick={() => movePitchinViewerTo(pitchinViewerIndex - 1)} className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur" aria-label="Previous Pitchin feed item"><ChevronUp className="h-4 w-4" /></button>
+                <span className="rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold tabular-nums text-white backdrop-blur">{pitchinViewerIndex + 1}/{entries.length}</span>
+                <button type="button" onClick={() => movePitchinViewerTo(pitchinViewerIndex + 1)} className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur" aria-label="Next Pitchin feed item"><ChevronDown className="h-4 w-4" /></button>
+              </div>
+            )}
+          </div>
+        </div>
+      ), document.body)}
 
       {cameraManagerOpen && createPortal((
         <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/65 p-2 backdrop-blur-sm sm:items-center" onClick={closeCameraManager}>
