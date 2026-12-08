@@ -1,16 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, FlipHorizontal, Radio, ShieldCheck, Wifi, WifiOff } from 'lucide-react';
+import { Camera, CameraOff, FlipHorizontal, Radio, ShieldCheck, Sun, Wifi, WifiOff, Zap, ZoomIn, ZoomOut } from 'lucide-react';
 import useCommunityLive from '../hooks/useCommunityLive';
 import { phoneCameraScopeFromToken } from '../services/phoneCameraService';
 
 const makePublisherId = () => `phone-camera-${Math.random().toString(36).slice(2, 12)}`;
+const readRange = (value) => value && Number.isFinite(value.min) && Number.isFinite(value.max)
+  ? { min: value.min, max: value.max, step: Number.isFinite(value.step) && value.step > 0 ? value.step : Math.max((value.max - value.min) / 100, 0.01) }
+  : null;
 
 const PhoneCameraPublisherPage = ({ publisherToken }) => {
   const videoRef = useRef(null);
+  const cameraConstraintQueueRef = useRef(Promise.resolve());
+  const cameraConstraintVersionRef = useRef({});
   const publisherIdRef = useRef(makePublisherId());
   const [scope, setScope] = useState('');
   const [pairingError, setPairingError] = useState('');
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible');
+  const [cameraControls, setCameraControls] = useState(null);
+  const [cameraControlError, setCameraControlError] = useState('');
   const live = useCommunityLive({
     selfId: publisherIdRef.current,
     selfName: 'Phone camera',
@@ -46,6 +53,50 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
     return () => { video.srcObject = null; };
   }, [live.localStream]);
 
+  const cameraTrack = live.localStream?.getVideoTracks?.()[0] || null;
+  useEffect(() => {
+    if (!cameraTrack) {
+      setCameraControls(null);
+      setCameraControlError('');
+      return;
+    }
+    try {
+      const capabilities = cameraTrack.getCapabilities?.() || {};
+      const settings = cameraTrack.getSettings?.() || {};
+      const zoomRange = readRange(capabilities.zoom);
+      const focusDistanceRange = readRange(capabilities.focusDistance);
+      const exposureRange = readRange(capabilities.exposureCompensation);
+      const focusModes = Array.isArray(capabilities.focusMode) ? capabilities.focusMode : [];
+      setCameraControls({
+        zoomRange: zoomRange && zoomRange.max > zoomRange.min ? zoomRange : null,
+        zoom: Number.isFinite(settings.zoom) ? settings.zoom : zoomRange?.min || 1,
+        torchSupported: capabilities.torch === true,
+        torch: Boolean(settings.torch),
+        focusModes,
+        focusMode: settings.focusMode || (focusModes.includes('continuous') ? 'continuous' : focusModes[0] || ''),
+        focusDistanceRange: focusDistanceRange && focusDistanceRange.max > focusDistanceRange.min ? focusDistanceRange : null,
+        focusDistance: Number.isFinite(settings.focusDistance) ? settings.focusDistance : focusDistanceRange?.min || 0,
+        exposureRange: exposureRange && exposureRange.max > exposureRange.min ? exposureRange : null,
+        exposure: Number.isFinite(settings.exposureCompensation) ? settings.exposureCompensation : 0,
+      });
+      setCameraControlError('');
+    } catch (_) {
+      setCameraControls({
+        zoomRange: null,
+        zoom: 1,
+        torchSupported: false,
+        torch: false,
+        focusModes: [],
+        focusMode: '',
+        focusDistanceRange: null,
+        focusDistance: 0,
+        exposureRange: null,
+        exposure: 0,
+      });
+      setCameraControlError('This browser could not read the phone camera controls.');
+    }
+  }, [cameraTrack, live.facingMode]);
+
   useEffect(() => {
     const updateVisibility = () => setPageVisible(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', updateVisibility);
@@ -61,6 +112,49 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
 
   const formatDuration = (seconds) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
   const isLive = live.role === 'broadcasting';
+
+  const applyCameraConstraint = async (name, value) => {
+    if (!cameraTrack?.applyConstraints) return;
+    setCameraControlError('');
+    const version = (cameraConstraintVersionRef.current[name] || 0) + 1;
+    cameraConstraintVersionRef.current[name] = version;
+    const updateControl = (current, nextValue) => current ? ({
+        ...current,
+        ...(name === 'zoom' ? { zoom: nextValue } : {}),
+        ...(name === 'torch' ? { torch: nextValue } : {}),
+        ...(name === 'focusMode' ? { focusMode: nextValue } : {}),
+        ...(name === 'focusDistance' ? { focusDistance: nextValue } : {}),
+        ...(name === 'exposureCompensation' ? { exposure: nextValue } : {}),
+      }) : current;
+    setCameraControls((current) => updateControl(current, value));
+
+    const apply = async () => {
+      if (cameraConstraintVersionRef.current[name] !== version) return;
+      try {
+        try {
+          await cameraTrack.applyConstraints({ advanced: [{ [name]: value }] });
+        } catch (_) {
+          // Some browsers accept these camera settings as basic constraints only.
+          await cameraTrack.applyConstraints({ [name]: value });
+        }
+      } catch (_) {
+        if (cameraConstraintVersionRef.current[name] === version) {
+          setCameraControlError(`${name === 'zoom' ? 'Zoom' : name === 'torch' ? 'Flashlight' : name === 'focusMode' || name === 'focusDistance' ? 'Focus' : 'Exposure'} is not available for this camera in the current browser.`);
+        }
+      }
+    };
+
+    const pending = cameraConstraintQueueRef.current.then(apply, apply);
+    cameraConstraintQueueRef.current = pending.catch(() => {});
+    await pending;
+  };
+
+  const changeZoom = (amount) => {
+    if (!cameraControls?.zoomRange) return;
+    const { min, max, step } = cameraControls.zoomRange;
+    const next = Math.min(max, Math.max(min, cameraControls.zoom + amount * step));
+    void applyCameraConstraint('zoom', Number(next.toPrecision(7)));
+  };
 
   return (
     <main className="min-h-[100dvh] bg-[#080b14] px-4 py-5 text-white sm:px-6 sm:py-8">
@@ -91,10 +185,46 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
             {!isLive ? (
               <button type="button" onClick={live.goLive} disabled={!scope || Boolean(pairingError)} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-wait disabled:opacity-50"><Radio className="h-4 w-4" />{scope ? 'Start phone camera' : 'Preparing secure pairing…'}</button>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {live.canSwitchCamera && <button type="button" onClick={live.switchCamera} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-xs font-semibold text-white"><FlipHorizontal className="h-4 w-4" /> Flip camera</button>}
-                <button type="button" onClick={live.stopLive} className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-500"><CameraOff className="h-4 w-4" /> Stop live camera</button>
-              </div>
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {live.canSwitchCamera && <button type="button" onClick={live.switchCamera} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-xs font-semibold text-white"><FlipHorizontal className="h-4 w-4" /> Flip camera</button>}
+                  {cameraControls?.torchSupported && <button type="button" onClick={() => applyCameraConstraint('torch', !cameraControls.torch)} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold ${cameraControls.torch ? 'border-amber-300/40 bg-amber-300/15 text-amber-100' : 'border-white/10 bg-white/[0.06] text-white'}`}><Zap className="h-4 w-4" /> {cameraControls.torch ? 'Flashlight on' : 'Flashlight'}</button>}
+                  <button type="button" onClick={live.stopLive} className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-500"><CameraOff className="h-4 w-4" /> Stop live camera</button>
+                </div>
+
+                {cameraControls && <section aria-label="Phone camera controls" className="space-y-3 rounded-xl border border-cyan-300/15 bg-cyan-300/[0.04] p-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-cyan-100"><Camera className="h-4 w-4" /> Phone camera controls</div>
+                  {cameraControls.zoomRange && <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-3">
+                      <label htmlFor="phone-camera-zoom" className="text-[11px] font-semibold text-slate-200">Zoom</label>
+                      <span className="text-[10px] tabular-nums text-cyan-200">{cameraControls.zoom.toFixed(1)}×</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => changeZoom(-10)} disabled={cameraControls.zoom <= cameraControls.zoomRange.min} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white disabled:opacity-40" aria-label="Zoom out"><ZoomOut className="h-4 w-4" /></button>
+                      <input id="phone-camera-zoom" type="range" min={cameraControls.zoomRange.min} max={cameraControls.zoomRange.max} step={cameraControls.zoomRange.step} value={cameraControls.zoom} onChange={(event) => applyCameraConstraint('zoom', Number(event.target.value))} className="min-w-0 flex-1 accent-cyan-400" />
+                      <button type="button" onClick={() => changeZoom(10)} disabled={cameraControls.zoom >= cameraControls.zoomRange.max} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white disabled:opacity-40" aria-label="Zoom in"><ZoomIn className="h-4 w-4" /></button>
+                    </div>
+                  </div>}
+
+                  {cameraControls.focusModes.length > 1 && <label className="block text-[11px] font-semibold text-slate-200">Focus mode
+                    <select value={cameraControls.focusMode} onChange={(event) => applyCameraConstraint('focusMode', event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-xs text-white outline-none focus:border-cyan-300/50">
+                      {cameraControls.focusModes.map((mode) => <option key={mode} value={mode}>{mode.replace('-', ' ')}</option>)}
+                    </select>
+                  </label>}
+
+                  {cameraControls.focusDistanceRange && cameraControls.focusMode === 'manual' && <label htmlFor="phone-camera-focus" className="block text-[11px] font-semibold text-slate-200">Manual focus <span className="float-right tabular-nums text-cyan-200">{cameraControls.focusDistance.toFixed(2)}</span>
+                    <input id="phone-camera-focus" type="range" min={cameraControls.focusDistanceRange.min} max={cameraControls.focusDistanceRange.max} step={cameraControls.focusDistanceRange.step} value={cameraControls.focusDistance} onChange={(event) => applyCameraConstraint('focusDistance', Number(event.target.value))} className="mt-2 block w-full accent-cyan-400" />
+                  </label>}
+
+                  {cameraControls.exposureRange && <label htmlFor="phone-camera-exposure" className="block text-[11px] font-semibold text-slate-200"><Sun className="mr-1 inline h-3.5 w-3.5" />Exposure <span className="float-right tabular-nums text-cyan-200">{cameraControls.exposure.toFixed(1)}</span>
+                    <input id="phone-camera-exposure" type="range" min={cameraControls.exposureRange.min} max={cameraControls.exposureRange.max} step={cameraControls.exposureRange.step} value={cameraControls.exposure} onChange={(event) => applyCameraConstraint('exposureCompensation', Number(event.target.value))} className="mt-2 block w-full accent-cyan-400" />
+                  </label>}
+
+                  {!cameraControls.zoomRange && !cameraControls.torchSupported && cameraControls.focusModes.length <= 1 && !cameraControls.exposureRange && <p className="text-[10px] leading-relaxed text-slate-400">This phone's browser only exposes camera switching for the live stream. Hardware zoom and other controls depend on the camera and browser.</p>}
+                  {cameraControlError && <p role="status" className="text-[10px] leading-relaxed text-amber-200">{cameraControlError}</p>}
+                  <p className="text-[9px] leading-relaxed text-slate-500">Changes apply to the phone camera and are sent to viewers. A browser cannot open the manufacturer's Camera app or use features that app keeps private.</p>
+                </section>}
+              </>
             )}
 
             <div className={`flex items-start gap-2 rounded-xl border p-3 text-[11px] leading-relaxed ${pageVisible ? 'border-amber-300/20 bg-amber-300/[0.06] text-amber-100/80' : 'border-rose-300/25 bg-rose-500/10 text-rose-100'}`}>
