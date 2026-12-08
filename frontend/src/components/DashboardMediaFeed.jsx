@@ -142,7 +142,13 @@ const FeedEntry = ({ entry, active, muted, soundBlocked, sideBySide, onToggleMut
   }, [active, entry.type, entry.id, onNext]);
 
   return (
-    <article className="relative h-full w-full snap-start overflow-hidden bg-black text-white">
+    <article
+      onClick={(event) => {
+        if (!onOpenViewer || event.target.closest('button, a, input, select, iframe, [role="dialog"]')) return;
+        onOpenViewer();
+      }}
+      className={`relative h-full w-full snap-start overflow-hidden bg-black text-white ${onOpenViewer ? 'cursor-pointer' : ''}`}
+    >
       {isEmbed && active && !mediaError ? (
         <iframe src={entry.url} title={`${displayName} live stream`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full border-0" />
       ) : isVideo && !mediaError && (!isLive || liveStream) && (!isPhoneCamera || liveStream) ? (
@@ -863,7 +869,10 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
               <PlayCircle className="h-4 w-4 flex-shrink-0 text-blue-400" />
               <span className="truncate text-[11px] font-bold uppercase tracking-[0.16em] text-slate-200">Pitchin · For You</span>
             </div>
-            <button type="button" onClick={() => setPitchinViewerOpen(false)} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" aria-label="Close Pitchin feed"><X className="h-4 w-4" /></button>
+            <div className="flex flex-shrink-0 items-center gap-2">
+              <button type="button" onClick={openTvPrompt} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-cyan-400/15 px-3 text-[10px] font-bold text-cyan-100 hover:bg-cyan-400/25" aria-label="Connect this Pitchin feed to a TV"><Monitor className="h-4 w-4" /><span>Connect to TV</span></button>
+              <button type="button" onClick={() => setPitchinViewerOpen(false)} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" aria-label="Close Pitchin feed"><X className="h-4 w-4" /></button>
+            </div>
           </header>
           <div className="relative min-h-0 flex-1">
             <div
@@ -1065,7 +1074,7 @@ const DashboardMediaFeed = ({ onOpenPitchin, onOpenStatus, sideBySide = false })
         </div>
       ), document.body)}
       {tvPromptOpen && createPortal((
-        <div className="fixed inset-0 z-[1250] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setTvPromptOpen(false)}>
+        <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setTvPromptOpen(false)}>
           <section role="dialog" aria-modal="true" aria-labelledby="watch-target-title" className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-950 p-4 text-white shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div>
