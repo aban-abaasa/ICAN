@@ -65,7 +65,6 @@ import {
 import SmartTransactionEntry from './SmartTransactionEntry';
 import PendingQrApprovals from './PendingQrApprovals';
 import { TruthBadge } from './ReceiptTally';
-import DashboardTransactionLedger from './DashboardTransactionLedger';
 import { businessNameOf } from '../utils/dashboardLedger';
 import { getProofLabel, getReceiptNumber } from '../utils/transactionReceipt';
 import {
@@ -902,7 +901,6 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
       ?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   }, [activeBottomTab]);
   const [showTransactionEntry, setShowTransactionEntry] = useState(false);
-  const [txPeriod, setTxPeriod] = useState('today'); // 'today' | 'week' | 'month' | 'year'
   const [expPeriod, setExpPeriod] = useState('today'); // period filter for the full transactions panel
   const [expFiltersExpanded, setExpFiltersExpanded] = useState(false); // collapse/expand filters (mobile only)
   const [expMoreMenuOpen, setExpMoreMenuOpen] = useState(false); // 3-dot menu for export/share
@@ -927,7 +925,6 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
   const [transactionType, setTransactionType] = useState(null); // 'business' or 'personal'
   const [showRecordTypeModal, setShowRecordTypeModal] = useState(false);
   const [receiptTransaction, setReceiptTransaction] = useState(null);
-  const [showOnlyNoProof, setShowOnlyNoProof] = useState(false);
   const [recordTypeChoice, setRecordTypeChoice] = useState(''); // dropdown selection inside the Record Transaction modal
   const [recordBusinessChoice, setRecordBusinessChoice] = useState('');
   const [recordBusinessProfiles, setRecordBusinessProfiles] = useState([]);
@@ -1037,7 +1034,6 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
     progress: false,
     analytics: false,
     transactionsCard: false,
-    recentTransactions: false,
     walletAccounts: false,
     exploreStatus: false
   });
@@ -1472,43 +1468,6 @@ const MobileView = ({ userProfile, isWebDashboard = false }) => {
   const selectedDetailKey = selectedDetail
     ? `${selectedDetail.tab || ''}:${selectedDetail.item || ''}`
     : '';
-
-  const isSameCalendarDay = (a, b) => (
-    a.getFullYear() === b.getFullYear()
-    && a.getMonth() === b.getMonth()
-    && a.getDate() === b.getDate()
-  );
-
-  const todayTransactions = transactions.filter((transaction) => {
-    const value = transaction?.created_at || transaction?.date || transaction?.timestamp || transaction?.transaction_date;
-    if (!value) return false;
-    const txDate = new Date(value);
-    if (Number.isNaN(txDate.getTime())) return false;
-    return isSameCalendarDay(txDate, new Date());
-  });
-
-  const archivedTransactionCount = Math.max(0, transactions.length - todayTransactions.length);
-
-  // Period-filtered transactions for the home screen section
-  const txPeriodLabels = { today: "Today's", week: "This Week's", month: "This Month's", year: "This Year's" };
-  const txPeriodFiltered = (() => {
-    const now = new Date();
-    let cutoff;
-    if (txPeriod === 'today') return todayTransactions;
-    if (txPeriod === 'week')  cutoff = new Date(now - 7 * 24 * 60 * 60 * 1000);
-    else if (txPeriod === 'month') cutoff = new Date(now.getFullYear(), now.getMonth(), 1);
-    else cutoff = new Date(now.getFullYear(), 0, 1);
-    return transactions.filter(t => {
-      const v = t?.created_at || t?.date || t?.timestamp || t?.transaction_date;
-      if (!v) return false;
-      const d = new Date(v);
-      return !Number.isNaN(d.getTime()) && d >= cutoff;
-    });
-  })();
-  // Receipt truth for the period list (grades, flags, seals). Sealing hashes every row, so it
-  // is recomputed only when the records or the period change -- not on every render.
-  const periodTruth = useMemo(() => analyzeReceiptTruth(txPeriodFiltered), [transactions, txPeriod]);
-  const periodTruthRows = useMemo(() => new Map(periodTruth.rows.map((row) => [row.tx, row])), [periodTruth]);
 
   useEffect(() => {
     const mobileState = {
@@ -5200,6 +5159,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
     || Boolean(selectedDetail)
     || showProfilePanel
     || showExpenseIncomePanel
+    || showTransactionEntry
     || showSearchModal
     || showStatusPage
     || showStatusUploader
@@ -5993,17 +5953,18 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
         }}
       />
 
-      {/* ====== SINGLE TRANSACTIONS CARD ====== */}
-      <div className="mx-4 mt-4 mb-2 dash-card dash-card-pink px-4 pb-4">
+      {/* Transactions stays on the dashboard; each action opens its own full-screen page. */}
+      <div className="mx-4 mt-4 mb-2">
         <button
           type="button"
           onClick={() => toggleSection('transactionsCard')}
           aria-expanded={Boolean(expandedSections.transactionsCard)}
-          className="w-full flex items-center justify-between gap-3 text-left"
+          className="w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-white/5"
+          style={{ background: 'var(--color-bgSecondary)', borderColor: 'var(--color-border)' }}
         >
-          <span className="min-w-0 text-lg font-extrabold tracking-tight" style={{ color: 'var(--color-text)' }}>Transactions</span>
-          <span className="flex shrink-0 items-center gap-2">
-            <span className="rounded-full px-2.5 py-1 text-xs font-bold" style={{ background: 'var(--color-bgSecondary)', color: 'var(--color-textSecondary)' }}>
+          <span className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>Transactions</span>
+          <span className="flex items-center gap-2">
+            <span className="rounded-full px-2.5 py-1 text-xs font-bold" style={{ background: 'var(--color-bg)', color: 'var(--color-textSecondary)' }}>
               {transactions.length}
             </span>
             <ChevronDown className={`h-5 w-5 transition-transform ${expandedSections.transactionsCard ? 'rotate-180' : ''}`} style={{ color: 'var(--color-primary)' }} />
@@ -6011,219 +5972,39 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
         </button>
 
         {expandedSections.transactionsCard && (
-          <div className="mt-3">
-            <h2
-              className="mb-3 text-sm font-bold uppercase tracking-wide"
-              style={{
-                backgroundImage: modePalette.heading,
-                WebkitBackgroundClip: 'text',
-                backgroundClip: 'text',
-                color: 'transparent'
-              }}
-            >
-              Record Every Transaction
-            </h2>
-
-        {/* Business and Personal shortcuts stay side by side at every width. */}
-        <div className="grid grid-cols-2 gap-2 mb-3">
-          {/* Business record shortcut */}
-          <button
-            onClick={() => { setRecordTypeChoice('business'); setShowRecordTypeModal(true); }}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl border active:scale-95 transition-all text-xs font-semibold shadow-sm min-w-0"
-            style={{
-              background: modePalette.businessChip,
-              borderColor: 'var(--color-primary)',
-              color: 'var(--color-text)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10), 0 1px 3px rgba(0,0,0,0.15)'
-            }}
-          >
-            <span className="text-base flex-shrink-0">💼</span>
-            <span className="truncate">Business</span>
-          </button>
-          {/* Personal record shortcut — no business to pick, so skip straight to entry */}
-          <button
-            onClick={() => { setTransactionType('personal'); setPreselectedBusinessProfileId(null); setShowTransactionEntry(true); }}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl border active:scale-95 transition-all text-xs font-semibold shadow-sm min-w-0"
-            style={{
-              background: modePalette.personalChip,
-              borderColor: 'var(--color-secondary)',
-              color: 'var(--color-text)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10), 0 1px 3px rgba(0,0,0,0.15)'
-            }}
-          >
-            <span className="text-base flex-shrink-0">👤</span>
-            <span className="truncate">Personal</span>
-          </button>
-        </div>
-
-        {/* Main input strip — turns amber when loan detected */}
-        {(() => {
-          const loanDetected = !isListening && detectLoanInText(recordInputText);
-          return (
-            <div
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
               onClick={() => {
-                // If loan is detected and user taps the strip body, open calculator directly
-                if (loanDetected && recordInputText.trim()) {
-                  handleRecordSubmit(recordInputText.trim());
-                }
+                setTransactionType(null);
+                setPreselectedBusinessProfileId(null);
+                setVoicePrefill('');
+                setShowTransactionEntry(true);
               }}
-              className={`w-full flex items-center gap-3 rounded-full px-4 py-3 sm:py-4 shadow-md transition-all ${
-                isListening
-                  ? 'border'
-                  : loanDetected
-                    ? 'border-2 cursor-pointer'
-                    : 'border'
-              }`}
-              style={
-                isListening
-                  ? {
-                      background: 'linear-gradient(135deg, var(--color-bgSecondary) 0%, var(--color-secondary) 100%)',
-                      borderColor: 'var(--color-secondary)'
-                    }
-                  : loanDetected
-                    ? {
-                        background: 'linear-gradient(135deg, var(--color-bgSecondary) 0%, var(--color-accent) 100%)',
-                        borderColor: 'var(--color-accent)'
-                      }
-                    : {
-                        background: modePalette.sectionBg,
-                        borderColor: 'var(--color-border)'
-                      }
-              }
+              className="flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-white/5"
+              style={{ background: 'var(--color-bgSecondary)', borderColor: 'var(--color-border)' }}
             >
-              {/* Loan detected icon */}
-              {loanDetected && (
-                <span className="text-lg flex-shrink-0">🏦</span>
-              )}
-
-              {/* Editable text input */}
-              <input
-                type="text"
-                value={isListening ? (voiceInterim || voiceTranscript || '') : recordInputText}
-                onChange={(e) => { if (!isListening) setRecordInputText(e.target.value); }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isListening && recordInputText.trim()) {
-                    handleRecordSubmit(recordInputText.trim());
-                  }
-                }}
-                placeholder={
-                  isListening
-                    ? 'Listening... speak now 🎙'
-                    : 'Type or speak — loan, income, expense...'
-                }
-                readOnly={isListening}
-                onClick={(e) => e.stopPropagation()} // don't double-fire strip click
-                className="flex-1 bg-transparent outline-none text-sm sm:text-base min-w-0 placeholder:text-[var(--color-textSecondary)]"
-                style={{ color: 'var(--color-text)' }}
-              />
-
-              {/* Submit button */}
-              {!isListening && recordInputText.trim() && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); handleRecordSubmit(recordInputText.trim()); }}
-                  className={`flex-shrink-0 p-1.5 rounded-full border transition-all active:scale-90 ${
-                    loanDetected ? 'bg-white/30 hover:bg-white/40' : 'bg-white/20 hover:bg-white/30'
-                  }`}
-                  style={{ borderColor: 'rgba(255,255,255,0.35)' }}
-                  title={loanDetected ? 'Open Loan Calculator' : 'Submit'}
-                >
-                  {loanDetected
-                    ? <span className="text-base leading-none">🏦</span>
-                    : <Check className="w-4 h-4" style={{ color: 'var(--color-text)' }} />}
-                </button>
-              )}
-
-              {/* Mic button */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isListening) stopVoiceRecognition();
-                  else startVoiceRecognition();
-                }}
-                className={`flex-shrink-0 p-1.5 rounded-full border transition-all active:scale-90 ${
-                  isListening ? 'bg-white/20 animate-pulse' : 'hover:bg-white/10'
-                }`}
-                style={{ borderColor: 'rgba(255,255,255,0.3)' }}
-                title={isListening ? 'Tap to stop recording' : 'Tap to speak'}
-              >
-                {isListening
-                  ? <MicOff className="w-5 sm:w-6 h-5 sm:h-6 text-red-200" />
-                  : <Mic className="w-5 sm:w-6 h-5 sm:h-6" style={{ color: 'var(--color-text)' }} />}
-              </button>
-            </div>
-          );
-        })()}
-
-        {/* Context hints */}
-        {isListening ? (
-          <p className="text-center text-xs text-red-300 mt-2 animate-pulse">
-            🎙 Listening... tap the mic to stop
-          </p>
-        ) : recordInputText.trim() && detectLoanInText(recordInputText) ? (
-          <p className="text-center text-xs mt-2 font-medium animate-pulse" style={{ color: 'var(--color-accent)' }}>
-            🏦 Loan detected — tap strip or ✓ to open Loan Calculator
-          </p>
-        ) : null}
-
-        {/* View Transactions button */}
-        <button
-          onClick={() => toggleSection('recentTransactions')}
-          aria-expanded={Boolean(expandedSections.recentTransactions)}
-          className="mt-3 w-full flex items-center justify-between rounded-xl border px-4 py-2.5 transition-all active:scale-[.99]"
-          style={{ background: 'var(--color-bgSecondary)', borderColor: 'var(--color-border)' }}
-        >
-          <div className="flex items-center gap-2">
-            <span className="text-sm">📋</span>
-            <span className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-              {expandedSections.recentTransactions ? 'Hide Transactions' : 'View Transactions'}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs px-2 py-0.5 rounded-full bg-green-500/15 text-green-400 font-bold">
-              {transactions.length}
-            </span>
-            <ChevronDown className={`w-4 h-4 transition-transform ${expandedSections.recentTransactions ? 'rotate-180' : ''}`} style={{ color: 'var(--color-textSecondary)' }} />
-          </div>
-        </button>
-
-        {expandedSections.recentTransactions && (
-          <div id="dashboard-transaction-ledger" className="mt-3 border-t pt-3" style={{ borderColor: 'var(--color-border)' }}>
-            <div className="mb-2 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowExpenseIncomePanel(true)}
-                className="text-xs font-semibold underline underline-offset-2"
-                style={{ color: 'var(--color-primary)' }}
-              >
-                Open full report
-              </button>
-            </div>
-            <DashboardTransactionLedger
-              transactions={txPeriodFiltered}
-              period={txPeriod}
-              onPeriodChange={setTxPeriod}
-              periodLabel={txPeriodLabels[txPeriod]}
-              expanded
-              onToggle={() => {}}
-              hideHeader
-              formatCurrency={formatCurrency}
-              businessNames={businessNameById}
-              truth={periodTruth}
-              truthRows={periodTruthRows}
-              showOnlyNoProof={showOnlyNoProof}
-              onToggleNoProof={() => setShowOnlyNoProof((v) => !v)}
-              onOpenReceipt={setReceiptTransaction}
-              onDelete={(tx) => handleDeleteTransaction(tx.id, tx.description || 'Transaction')}
-              onRecord={() => { setRecordTypeChoice(''); setShowRecordTypeModal(true); }}
-            />
-          </div>
-        )}
-
-
+              <span>
+                <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>Record a transaction</span>
+                <span className="mt-0.5 block text-xs" style={{ color: 'var(--color-textSecondary)' }}>Type, speak, attach a receipt, or create a QR bill</span>
+              </span>
+              <Plus className="h-5 w-5 shrink-0" style={{ color: 'var(--color-primary)' }} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowExpenseIncomePanel(true)}
+              className="flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-white/5"
+              style={{ background: 'var(--color-bgSecondary)', borderColor: 'var(--color-border)' }}
+            >
+              <span>
+                <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>View transactions</span>
+                <span className="mt-0.5 block text-xs" style={{ color: 'var(--color-textSecondary)' }}>Search, filter, manage, and export your records</span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0" style={{ color: 'var(--color-primary)' }} />
+            </button>
           </div>
         )}
       </div>
-
       <div className="mx-4 mt-3 mb-2">
         {/* Pichin business-profile entry point. Operational setup stays in CMMS. */}
         <button
@@ -7817,7 +7598,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
         return (
           <div
             className={`fixed inset-x-0 flex flex-col bg-gradient-to-b from-slate-950 to-black overflow-hidden ${isWebDashboard ? 'z-30' : 'top-0 z-[60]'}`}
-            style={{ top: isWebDashboard ? dashboardHeaderHeight : 0, bottom: isWebDashboard ? '0' : overlayPanelBottomInset }}
+            style={{ top: isWebDashboard ? dashboardHeaderHeight : 0, bottom: '0' }}
           >
             {/* ── Compact header with 3-dot menu ── */}
             <div
@@ -7839,6 +7620,21 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
                     {expTypeFilter !== 'all' && ` · ${expTypeFilter === 'business' ? '🏢' : '👤'}`}
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExpenseIncomePanel(false);
+                    setTransactionType(null);
+                    setPreselectedBusinessProfileId(null);
+                    setVoicePrefill('');
+                    setShowTransactionEntry(true);
+                  }}
+                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Record</span>
+                </button>
                 
                 {/* Mobile: 3-Dot Menu | Desktop: Individual Buttons */}
                 {isMobileView ? (
@@ -10070,6 +9866,7 @@ I can see you're in the **Survival Stage** - what a blessing! God is building so
       {/* Smart Transaction Entry Modal */}
       <SmartTransactionEntry
         isOpen={showTransactionEntry}
+        fullPage
         transactionType={transactionType}
         preselectedBusinessProfileId={preselectedBusinessProfileId}
         prefillText={voicePrefill}

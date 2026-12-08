@@ -14,7 +14,7 @@ import { RECEIPT_FOLDER, RECEIPT_MAX_BYTES, compressReceiptImage } from '../util
 import QrPaymentPanel from './QrPaymentPanel';
 
 
-export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, preselectedBusinessProfileId = null, onClose = null, onSubmit = null, onQrPaid = null, prefillText = '' }) => {
+export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, preselectedBusinessProfileId = null, onClose = null, onSubmit = null, onQrPaid = null, prefillText = '', fullPage = false }) => {
   const [textInput, setTextInput] = useState('');
   const [parsedData, setParsedData] = useState(null);
   const [aiAnalysis, setAiAnalysis] = useState(null);
@@ -702,6 +702,8 @@ export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, 
   // Focus input when modal opens; pre-fill voice transcript if provided
   useEffect(() => {
     if (isOpen) {
+      setShowModeSelector(!transactionType);
+      setSelectedMode(transactionType || 'personal');
       // Pre-fill text from voice recognition
       if (prefillText && prefillText.trim()) {
         setTextInput(prefillText.trim());
@@ -713,6 +715,8 @@ export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, 
       }
     } else {
       // Reset when modal closes
+      setShowModeSelector(!transactionType);
+      setSelectedMode(transactionType || 'personal');
       setTextInput('');
       setParsedData(null);
       setAiAnalysis(null);
@@ -873,8 +877,18 @@ export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, 
   // Mode Selection Modal
   if (showModeSelector) {
     return (
-      <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full space-y-6 animate-in">
+      <div className={fullPage ? 'fixed inset-0 z-[80] overflow-y-auto bg-slate-50' : 'fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4'}>
+        {fullPage && (
+          <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+            <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+              <button type="button" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600" aria-label="Back to dashboard">
+                <X className="h-4 w-4" />
+              </button>
+              <h1 className="text-base font-bold text-slate-900">Record a transaction</h1>
+            </div>
+          </header>
+        )}
+        <div className={fullPage ? 'mx-auto w-full max-w-2xl space-y-6 px-4 py-6' : 'bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full space-y-6 animate-in'}>
           {/* Header */}
           <div className="text-center space-y-2">
             <h2 className="text-2xl font-bold text-gray-900">Select Account Type</h2>
@@ -924,7 +938,7 @@ export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, 
               setShowModeSelector(false);
               if (onClose) onClose();
             }}
-            className="w-full py-2 text-gray-600 hover:text-gray-900 font-medium"
+            className="w-full py-3 text-gray-600 hover:text-gray-900 font-medium"
           >
             Cancel
           </button>
@@ -934,16 +948,25 @@ export const SmartTransactionEntry = ({ isOpen = false, transactionType = null, 
   }
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex flex-col justify-between">
-      {/* Close on background click */}
-      <div 
-        className="flex-1 cursor-pointer"
-        onClick={onClose}
-      />
+    <div className={fullPage ? 'fixed inset-0 z-[80] overflow-y-auto bg-slate-50' : 'fixed inset-0 bg-black/40 z-50 flex flex-col justify-between'}>
+      {fullPage ? (
+        <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+          <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+            <button type="button" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600" aria-label="Back to dashboard">
+              <X className="h-4 w-4" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base font-bold text-slate-900">Record a transaction</h1>
+              <p className="text-xs text-slate-500">Type, speak, add a receipt, or create a QR bill</p>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <div className="flex-1 cursor-pointer" onClick={onClose} />
+      )}
 
-      {/* Input Bar - Bottom */}
-      <div className={`${selectedMode === 'business' ? 'bg-gradient-to-r from-slate-50 to-blue-50' : 'bg-white'} border-t-2 ${selectedMode === 'business' ? 'border-blue-400' : 'border-purple-400'} shadow-2xl`}>
-        <div className="p-3 pb-safe space-y-3" style={{paddingBottom: 'max(12px, env(safe-area-inset-bottom))'}}>
+      <div className={fullPage ? 'mx-auto w-full max-w-2xl bg-white' : `${selectedMode === 'business' ? 'bg-gradient-to-r from-slate-50 to-blue-50' : 'bg-white'} border-t-2 ${selectedMode === 'business' ? 'border-blue-400' : 'border-purple-400'} shadow-2xl`}>
+        <div className={fullPage ? 'space-y-4 p-4' : 'p-3 pb-safe space-y-3'} style={{ paddingBottom: fullPage ? 'max(16px, env(safe-area-inset-bottom))' : 'max(12px, env(safe-area-inset-bottom))' }}>
           {/* Mode Selector */}
           {!transactionType && (
             <div className="flex gap-2">
