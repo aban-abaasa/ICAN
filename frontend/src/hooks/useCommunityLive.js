@@ -89,6 +89,7 @@ export const useCommunityLive = ({
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
+  const [mediaNotice, setMediaNotice] = useState('');
   const [endReason, setEndReason] = useState(''); // 'ended' | 'error' | ''
   const [joinedPresenceKey, setJoinedPresenceKey] = useState('');
   const [presenceRetryCount, setPresenceRetryCount] = useState(0);
@@ -111,6 +112,8 @@ export const useCommunityLive = ({
   const elapsedTimerRef = useRef(null);
   const broadcastConnectTimeoutRef = useRef(null);
   const viewerConnectTimeoutRef = useRef(null);
+  const presenceRetryTimerRef = useRef(null);
+  const presenceRetryAttemptRef = useRef(0);
   const watchAttemptRef = useRef(0);
   const broadcastAttemptRef = useRef(0);
 
@@ -129,6 +132,11 @@ export const useCommunityLive = ({
   };
 
   const retryDiscovery = useCallback(() => {
+    if (presenceRetryTimerRef.current) {
+      clearTimeout(presenceRetryTimerRef.current);
+      presenceRetryTimerRef.current = null;
+    }
+    presenceRetryAttemptRef.current = 0;
     setError('');
     setJoinedPresenceKey('');
     setPresenceRetryCount((count) => count + 1);
@@ -137,6 +145,36 @@ export const useCommunityLive = ({
   const clearBroadcastConnectTimeout = () => {
     if (broadcastConnectTimeoutRef.current) { clearTimeout(broadcastConnectTimeoutRef.current); broadcastConnectTimeoutRef.current = null; }
   };
+
+  const schedulePresenceRetry = useCallback(() => {
+    if (presenceRetryTimerRef.current) return;
+    const delayMs = Math.min(1000 * (2 ** presenceRetryAttemptRef.current), 16000);
+    presenceRetryAttemptRef.current = Math.min(presenceRetryAttemptRef.current + 1, 4);
+    presenceRetryTimerRef.current = setTimeout(() => {
+      presenceRetryTimerRef.current = null;
+      setPresenceRetryCount((count) => count + 1);
+    }, delayMs);
+  }, []);
+
+  const clearPresenceRetry = useCallback(() => {
+    if (presenceRetryTimerRef.current) {
+      clearTimeout(presenceRetryTimerRef.current);
+      presenceRetryTimerRef.current = null;
+    }
+    presenceRetryAttemptRef.current = 0;
+  }, []);
+
+  const markBroadcasting = useCallback(() => {
+    if (roleRef.current !== 'starting') return false;
+    if (broadcastConnectTimeoutRef.current) {
+      clearTimeout(broadcastConnectTimeoutRef.current);
+      broadcastConnectTimeoutRef.current = null;
+    }
+    roleRef.current = 'broadcasting';
+    setRole('broadcasting');
+    elapsedTimerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return true;
+  }, []);
 
   const closeSignalChannel = useCallback(() => {
     const channel = signalChannelRef.current;
@@ -169,6 +207,7 @@ export const useCommunityLive = ({
     clearElapsedTimer();
     clearBroadcastConnectTimeout();
     clearViewerConnectTimeout();
+    clearPresenceRetry();
     teardownMedia();
     closeSignalChannel();
     untrackSelfPresence();
@@ -179,7 +218,7 @@ export const useCommunityLive = ({
     setRole('idle');
     setActiveStreamId('');
     remoteStreamRef.current = null;
-  }, [teardownMedia, closeSignalChannel, untrackSelfPresence]);
+  }, [teardownMedia, closeSignalChannel, untrackSelfPresence, clearPresenceRetry]);
 
   // --- Presence: who is live + how many are watching each stream -----------
   // Any number of broadcaster presence rows can be live at once now (one per
@@ -237,8 +276,11 @@ export const useCommunityLive = ({
       if (cancelled) return;
       if (status === 'SUBSCRIBED') {
         setJoinedPresenceKey(presenceKey);
-        if (roleRef.current === 'idle') setError('');
-        if (roleRef.current === 'broadcasting' && streamIdRef.current) {
+        if (roleRef.current === 'idle') {
+          clearPresenceRetry();
+          setError('');
+        }
+        if ((roleRef.current === 'starting' || roleRef.current === 'broadcasting') && streamIdRef.current) {
           channel.track({
             userId: selfIdRef.current,
             name: selfNameRef.current || 'Someone',
@@ -246,33 +288,46 @@ export const useCommunityLive = ({
             streamId: streamIdRef.current,
             startedAt: new Date().toISOString(),
           }).then((presenceStatus) => {
-            if (presenceStatus && presenceStatus !== 'ok' && roleRef.current === 'broadcasting') {
-              setError('The live lost its public connection. Please restart the stream.');
-              resetToIdle('error');
+            if (cancelled) return;
+            if (presenceStatus !== 'ok') {
+              if (roleRef.current === 'starting' || roleRef.current === 'broadcasting') {
+                console.warn('[useCommunityLive] broadcaster presence track failed:', presenceStatus);
+                setError('Reconnecting to live discovery…');
+                schedulePresenceRetry();
+              }
+              return;
             }
+            clearPresenceRetry();
+            if (roleRef.current === 'starting' && signalChannelRef.current) markBroadcasting();
+            if (roleRef.current === 'broadcasting') setError('');
           }).catch(() => {
-            if (roleRef.current === 'broadcasting') {
-              setError('The live lost its public connection. Please restart the stream.');
-              resetToIdle('error');
+            if (cancelled) return;
+            if (roleRef.current === 'starting' || roleRef.current === 'broadcasting') {
+              setError('Reconnecting to live discovery…');
+              schedulePresenceRetry();
             }
           });
         }
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         console.warn('[useCommunityLive] presence channel status:', status, channelError || 'No additional Realtime error details');
         setJoinedPresenceKey('');
-        setError('Live discovery could not connect. Check the internet connection and try again.');
-        if (roleRef.current === 'broadcasting') resetToIdle('error');
+        setError('Live discovery could not connect. Reconnecting…');
+        schedulePresenceRetry();
       }
     });
     presenceChannelRef.current = channel;
 
     return () => {
       cancelled = true;
+      if (presenceRetryTimerRef.current) {
+        clearTimeout(presenceRetryTimerRef.current);
+        presenceRetryTimerRef.current = null;
+      }
       if (presenceChannelRef.current === channel) presenceChannelRef.current = null;
       removeChannelSafely(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selfId, scope, presenceRetryCount]);
+  }, [selfId, scope, presenceRetryCount, clearPresenceRetry, markBroadcasting, schedulePresenceRetry]);
 
   const send = useCallback((event, payload) => {
     if (!signalChannelRef.current) return;
@@ -333,29 +388,50 @@ export const useCommunityLive = ({
     const broadcastAttempt = ++broadcastAttemptRef.current;
     roleRef.current = 'starting';
     setError('');
+    setMediaNotice('');
     setEndReason('');
 
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!mediaDevices?.getUserMedia) {
+      roleRef.current = 'idle';
+      const needsHttps = typeof window !== 'undefined' && window.isSecureContext === false;
+      setError(needsHttps
+        ? 'Camera access requires HTTPS or localhost. Open IcanEra over HTTPS to go live.'
+        : 'Camera access is unavailable in this browser. Try a current browser on a device with a camera.');
+      return;
+    }
+
     let stream;
+    let microphoneUnavailable = false;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: initialFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: captureAudio,
-      });
+      try {
+        stream = await mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: initialFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: captureAudio,
+        });
+      } catch (captureError) {
+        if (!captureAudio) throw captureError;
+        // Camera is required, but microphone hardware or permission is
+        // optional. Retry with video-only so a missing/blocked microphone
+        // cannot stop a camera broadcast in browsers that reject combined
+        // audio+video requests.
+        stream = await mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: initialFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        microphoneUnavailable = true;
+      }
     } catch (err) {
       if (broadcastAttemptRef.current !== broadcastAttempt) return;
       roleRef.current = 'idle';
-      const mediaLabel = captureAudio ? 'camera and microphone' : 'camera';
-      const mediaLabelCapitalized = captureAudio ? 'Camera and microphone' : 'Camera';
       if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
-        setError(`${mediaLabelCapitalized} access was denied. Allow access in your browser and try again.`);
+        setError('Camera access was denied. Allow camera access for this site, then try again.');
       } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
-        setError(captureAudio ? 'No camera or microphone was found. Connect a camera and microphone, then try again.' : 'No camera was found. Connect a camera, then try again.');
-      } else if (err?.name === 'NotReadableError') {
-        setError(`The ${mediaLabel} ${captureAudio ? 'are' : 'is'} already in use. Close other apps using ${captureAudio ? 'them' : 'it'} and retry.`);
-      } else if (!navigator.mediaDevices?.getUserMedia) {
-        setError('Camera access is unavailable in this browser. Open IcanEra over HTTPS on a device with a camera.');
+        setError('No camera was found. Connect or enable a camera, then try again.');
+      } else if (err?.name === 'NotReadableError' || err?.name === 'AbortError') {
+        setError('The camera could not start. It may be in use by another app; close that app and retry.');
       } else {
-        setError(`Could not access the ${mediaLabel}. Check that it is connected and try again.`);
+        setError('Could not access the camera. Check that it is connected and allowed in browser settings.');
       }
       return;
     }
@@ -365,7 +441,11 @@ export const useCommunityLive = ({
     }
     localStreamRef.current = stream;
     setLocalStream(stream);
-    setMicOn(captureAudio);
+    const hasAudioTrack = stream.getAudioTracks().length > 0;
+    setMicOn(hasAudioTrack);
+    if (microphoneUnavailable || (captureAudio && !hasAudioTrack)) {
+      setMediaNotice('Microphone unavailable. Your live stream will have video only.');
+    }
     setCamOn(true);
     setFacingMode(initialFacingMode);
     // Only offer the flip-camera control when there's actually more than one
@@ -456,19 +536,17 @@ export const useCommunityLive = ({
             streamId,
             startedAt: new Date().toISOString(),
           });
-          if (presenceStatus && presenceStatus !== 'ok') throw new Error(`Presence tracking returned ${presenceStatus}.`);
+          if (presenceStatus !== 'ok') throw new Error(`Presence tracking returned ${presenceStatus || 'no status'}.`);
         } catch (err) {
           if (broadcastAttemptRef.current === broadcastAttempt) {
             setError(err?.message || 'Could not publish this live to other users. Check the connection and try again.');
-            resetToIdle('error');
+            schedulePresenceRetry();
           }
           return;
         }
         if (broadcastAttemptRef.current !== broadcastAttempt || roleRef.current !== 'starting') return;
-        clearBroadcastConnectTimeout();
-        roleRef.current = 'broadcasting';
-        setRole('broadcasting');
-        elapsedTimerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
+        markBroadcasting();
+        setError('');
         // Best-effort: push a "X is live" alert to everyone's phone. Never
         // block/fail the broadcast itself on this - notification delivery
         // is a nice-to-have, going live is the point. Only the public
@@ -482,7 +560,7 @@ export const useCommunityLive = ({
           } catch (err) { console.warn('[useCommunityLive] failed to notify:', err); }
         }
       });
-  }, [canBroadcast, captureAudio, initialFacingMode, createBroadcasterPeer, send, flushPendingIce, resetToIdle]);
+  }, [canBroadcast, captureAudio, initialFacingMode, createBroadcasterPeer, send, flushPendingIce, resetToIdle, markBroadcasting, schedulePresenceRetry]);
 
   const stopLive = useCallback(() => {
     if (roleRef.current !== 'broadcasting') return;
@@ -791,6 +869,7 @@ export const useCommunityLive = ({
     canShareScreen,
     elapsed,
     error,
+    mediaNotice,
     scopeReady: Boolean(selfId && scope) && joinedPresenceKey === JSON.stringify([selfId, scope]),
     endReason,
     retryDiscovery,

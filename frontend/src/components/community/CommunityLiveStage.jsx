@@ -170,6 +170,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
   }, [mainStream]);
 
   const hasVideo = Boolean(mainStream);
+  const hasMicrophone = Boolean(live.localStream?.getAudioTracks?.().some((track) => track.readyState === 'live'));
   const personLabel = isBroadcaster ? 'You' : (live.activeStream?.broadcasterName || 'Broadcaster');
 
   return (
@@ -272,6 +273,9 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
       {live.error && (
         <p className="flex-shrink-0 bg-red-500/90 px-4 py-1.5 text-center text-xs text-white">{live.error}</p>
       )}
+      {live.mediaNotice && (
+        <p className="flex-shrink-0 bg-amber-500/90 px-4 py-1.5 text-center text-xs text-white">{live.mediaNotice}</p>
+      )}
 
       {/* No boxed bar behind these anymore — each button carries its own
           translucent circle (see ToolbarButton), so the row reads as simple
@@ -283,7 +287,7 @@ const CommunityLiveStage = ({ live, messages = [], onLike, draft = '', onDraftCh
         className="flex flex-shrink-0 flex-wrap items-center justify-center gap-x-6 gap-y-2 bg-transparent px-4 pt-3.5"
         style={{ paddingBottom: 'max(0.875rem, env(safe-area-inset-bottom))' }}
       >
-        {isBroadcaster && (
+        {isBroadcaster && hasMicrophone && (
           <ToolbarButton
             icon={live.micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
             label={live.micOn ? 'Mute' : 'Unmute'}

@@ -217,6 +217,7 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
           <div className="mx-auto w-full max-w-xl space-y-3">
             {pairingError && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-950/80 p-3 text-xs text-rose-200">{pairingError}</p>}
             {live.error && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-950/80 p-3 text-xs text-rose-200">{live.error}</p>}
+            {live.mediaNotice && <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-950/70 p-3 text-xs text-amber-100">{live.mediaNotice}</p>}
 
             {!isLive ? (
               <div className="grid grid-cols-2 gap-2">
