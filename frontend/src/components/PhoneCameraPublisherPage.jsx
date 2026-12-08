@@ -4,6 +4,15 @@ import useCommunityLive from '../hooks/useCommunityLive';
 import { phoneCameraScopeFromToken } from '../services/phoneCameraService';
 
 const makePublisherId = () => `phone-camera-${Math.random().toString(36).slice(2, 12)}`;
+const PUBLISHER_SCOPE_STORAGE_KEY = 'icanera:phone-camera-publisher-scope';
+const readCachedPublisherScope = () => {
+  try {
+    const cached = window.sessionStorage.getItem(PUBLISHER_SCOPE_STORAGE_KEY) || '';
+    return /^camera-phone:[a-f0-9]{64}$/.test(cached) ? cached : '';
+  } catch (_) {
+    return '';
+  }
+};
 const readRange = (value) => value && Number.isFinite(value.min) && Number.isFinite(value.max)
   ? { min: value.min, max: value.max, step: Number.isFinite(value.step) && value.step > 0 ? value.step : Math.max((value.max - value.min) / 100, 0.01) }
   : null;
@@ -31,16 +40,24 @@ const PhoneCameraPublisherPage = ({ publisherToken }) => {
   useEffect(() => {
     let cancelled = false;
     if (!publisherToken) {
-      setPairingError('This pairing link is missing its secure camera key. Scan the camera QR again.');
+      const cachedScope = readCachedPublisherScope();
+      if (cachedScope) setScope(cachedScope);
+      else setPairingError('This pairing link has expired. Open the camera QR again to reconnect.');
       return undefined;
     }
     phoneCameraScopeFromToken(publisherToken)
       .then((nextScope) => {
-        if (!cancelled && nextScope) setScope(nextScope);
-        else if (!cancelled) setPairingError('This camera pairing link is invalid. Generate a fresh QR code.');
-        // The one-time publisher key is carried in the URL fragment so it is
-        // not sent to the web server. Remove it from the address bar on load.
-        if (!cancelled) window.history.replaceState(null, '', window.location.pathname);
+        if (!cancelled && nextScope) {
+          setScope(nextScope);
+          let canResumeAfterRefresh = false;
+          try {
+            window.sessionStorage.setItem(PUBLISHER_SCOPE_STORAGE_KEY, nextScope);
+            canResumeAfterRefresh = true;
+          } catch (_) { /* the fragment remains available as a refresh fallback */ }
+          // Keep the secret in the URL fragment if this browser blocks session storage;
+          // fragments are not sent to the web server and still let a reload recover.
+          if (canResumeAfterRefresh) window.history.replaceState(null, '', window.location.pathname);
+        } else if (!cancelled) setPairingError('This camera pairing link is invalid. Generate a fresh QR code.');
       })
       .catch((error) => { if (!cancelled) setPairingError(error?.message || 'Could not prepare secure camera pairing.'); });
     return () => { cancelled = true; };

@@ -808,6 +808,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
         viewerCount: communityLive.viewerCount,
         micOn: communityLive.micOn,
         camOn: communityLive.camOn,
+        error: communityLive.error,
       } }));
     };
     window.addEventListener('ican-open-community-live-inline', onOpenInline);
@@ -831,6 +832,7 @@ const ChatWidget = ({ hasBottomNav = false }) => {
     communityLive.viewerCount,
     communityLive.micOn,
     communityLive.camOn,
+    communityLive.error,
     communityLive.stopWatching,
     communityLive.stopLive,
     communityLive.toggleMic,
@@ -892,10 +894,11 @@ const ChatWidget = ({ hasBottomNav = false }) => {
         viewerCount: communityLive.viewerCount,
         micOn: communityLive.micOn,
         camOn: communityLive.camOn,
+        error: communityLive.error,
       } }));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [communityLiveScope, communityLive.liveStreams, communityLive.role, communityLive.activeStream, communityLive.localStream, communityLive.remoteStream, communityLive.viewerCount, communityLive.micOn, communityLive.camOn]);
+  }, [communityLiveScope, communityLive.liveStreams, communityLive.role, communityLive.activeStream, communityLive.localStream, communityLive.remoteStream, communityLive.viewerCount, communityLive.micOn, communityLive.camOn, communityLive.error]);
 
   // Tapping a "X is live" push notification (or its NOTIFICATION_CLICK
   // message from sw.js when a tab is already open — see MobileView.jsx)

@@ -75,6 +75,7 @@ export const useCommunityLive = ({
   const [error, setError] = useState('');
   const [endReason, setEndReason] = useState(''); // 'ended' | 'error' | ''
   const [joinedPresenceKey, setJoinedPresenceKey] = useState('');
+  const remoteStreamRef = useRef(null);
 
   const roleRef = useRef('idle');
   const selfIdRef = useRef(selfId);
@@ -91,6 +92,10 @@ export const useCommunityLive = ({
   const presenceChannelRef = useRef(null);
   const signalChannelRef = useRef(null);
   const elapsedTimerRef = useRef(null);
+  const broadcastConnectTimeoutRef = useRef(null);
+  const viewerConnectTimeoutRef = useRef(null);
+  const watchAttemptRef = useRef(0);
+  const broadcastAttemptRef = useRef(0);
 
   useEffect(() => { roleRef.current = role; }, [role]);
   useEffect(() => { selfIdRef.current = selfId; }, [selfId]);
@@ -100,6 +105,14 @@ export const useCommunityLive = ({
 
   const clearElapsedTimer = () => {
     if (elapsedTimerRef.current) { clearInterval(elapsedTimerRef.current); elapsedTimerRef.current = null; }
+  };
+
+  const clearViewerConnectTimeout = () => {
+    if (viewerConnectTimeoutRef.current) { clearTimeout(viewerConnectTimeoutRef.current); viewerConnectTimeoutRef.current = null; }
+  };
+
+  const clearBroadcastConnectTimeout = () => {
+    if (broadcastConnectTimeoutRef.current) { clearTimeout(broadcastConnectTimeoutRef.current); broadcastConnectTimeoutRef.current = null; }
   };
 
   const closeSignalChannel = useCallback(() => {
@@ -128,7 +141,12 @@ export const useCommunityLive = ({
   }, []);
 
   const resetToIdle = useCallback((reason = '') => {
+    watchAttemptRef.current += 1;
+    broadcastAttemptRef.current += 1;
+    roleRef.current = 'idle';
     clearElapsedTimer();
+    clearBroadcastConnectTimeout();
+    clearViewerConnectTimeout();
     teardownMedia();
     closeSignalChannel();
     untrackSelfPresence();
@@ -138,6 +156,7 @@ export const useCommunityLive = ({
     setEndReason(reason);
     setRole('idle');
     setActiveStreamId('');
+    remoteStreamRef.current = null;
   }, [teardownMedia, closeSignalChannel, untrackSelfPresence]);
 
   // --- Presence: who is live + how many are watching each stream -----------
@@ -158,15 +177,17 @@ export const useCommunityLive = ({
       const state = channel.presenceState();
       const broadcasters = new Map(); // streamId -> presence entry
       Object.values(state).forEach((entries) => {
-        const entry = entries?.[0];
-        if (entry?.role === 'broadcaster') broadcasters.set(entry.streamId, entry);
+        entries?.forEach((entry) => {
+          if (entry?.role === 'broadcaster' && entry.streamId) broadcasters.set(entry.streamId, entry);
+        });
       });
       const viewerCounts = new Map(); // streamId -> count
       Object.values(state).forEach((entries) => {
-        const entry = entries?.[0];
-        if (entry?.role === 'viewer' && broadcasters.has(entry.streamId)) {
-          viewerCounts.set(entry.streamId, (viewerCounts.get(entry.streamId) || 0) + 1);
-        }
+        entries?.forEach((entry) => {
+          if (entry?.role === 'viewer' && broadcasters.has(entry.streamId)) {
+            viewerCounts.set(entry.streamId, (viewerCounts.get(entry.streamId) || 0) + 1);
+          }
+        });
       });
 
       const streams = Array.from(broadcasters.values())
@@ -191,7 +212,34 @@ export const useCommunityLive = ({
     };
 
     channel.on('presence', { event: 'sync' }, syncFromState).subscribe((status) => {
-      if (!cancelled && status === 'SUBSCRIBED') setJoinedPresenceKey(presenceKey);
+      if (cancelled) return;
+      if (status === 'SUBSCRIBED') {
+        setJoinedPresenceKey(presenceKey);
+        if (roleRef.current === 'idle') setError('');
+        if (roleRef.current === 'broadcasting' && streamIdRef.current) {
+          channel.track({
+            userId: selfIdRef.current,
+            name: selfNameRef.current || 'Someone',
+            role: 'broadcaster',
+            streamId: streamIdRef.current,
+            startedAt: new Date().toISOString(),
+          }).then((presenceStatus) => {
+            if (presenceStatus && presenceStatus !== 'ok' && roleRef.current === 'broadcasting') {
+              setError('The live lost its public connection. Please restart the stream.');
+              resetToIdle('error');
+            }
+          }).catch(() => {
+            if (roleRef.current === 'broadcasting') {
+              setError('The live lost its public connection. Please restart the stream.');
+              resetToIdle('error');
+            }
+          });
+        }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        setJoinedPresenceKey('');
+        setError('Live discovery could not connect. Check the internet connection and try again.');
+        if (roleRef.current === 'broadcasting') resetToIdle('error');
+      }
     });
     presenceChannelRef.current = channel;
 
@@ -209,11 +257,14 @@ export const useCommunityLive = ({
   }, []);
 
   const createBroadcasterPeer = useCallback((viewerId) => {
+    const previousPeer = peerConnectionsRef.current.get(viewerId);
+    if (previousPeer) { try { previousPeer.close(); } catch (_) { /* already closed */ } }
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     pc.onicecandidate = (event) => {
       if (event.candidate) send('ice', { target: viewerId, candidate: event.candidate });
     };
     pc.onconnectionstatechange = () => {
+      if (peerConnectionsRef.current.get(viewerId) !== pc) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         peerConnectionsRef.current.delete(viewerId);
       } else if (pc.connectionState === 'disconnected') {
@@ -256,6 +307,8 @@ export const useCommunityLive = ({
     // against starting a second broadcast of my own on top of one already
     // running, not against anyone else's stream already being live.
     if (!canBroadcast || roleRef.current !== 'idle' || !selfIdRef.current || !scopeRef.current) return;
+    const broadcastAttempt = ++broadcastAttemptRef.current;
+    roleRef.current = 'starting';
     setError('');
     setEndReason('');
 
@@ -266,8 +319,14 @@ export const useCommunityLive = ({
         audio: captureAudio,
       });
     } catch (err) {
+      if (broadcastAttemptRef.current !== broadcastAttempt) return;
+      roleRef.current = 'idle';
       const mediaLabel = captureAudio ? 'camera/microphone' : 'camera';
       setError(err?.name === 'NotAllowedError' ? `${mediaLabel[0].toUpperCase()}${mediaLabel.slice(1)} permission denied` : `Could not access ${mediaLabel}`);
+      return;
+    }
+    if (broadcastAttemptRef.current !== broadcastAttempt) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
     localStreamRef.current = stream;
@@ -279,10 +338,16 @@ export const useCommunityLive = ({
     // camera to flip to (front+back phone, not a single desktop webcam).
     // Device labels are only populated after permission is granted, which it
     // just was, so this enumerate call will see them.
+    let hasMultipleCameras = false;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
-      setCanSwitchCamera(devices.filter((d) => d.kind === 'videoinput').length > 1);
+      hasMultipleCameras = devices.filter((d) => d.kind === 'videoinput').length > 1;
     } catch (_) { /* leave canSwitchCamera false — button just stays hidden */ }
+    if (broadcastAttemptRef.current !== broadcastAttempt) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    setCanSwitchCamera(hasMultipleCameras);
 
     const streamId = `${scopeRef.current}:${selfIdRef.current}:${Date.now()}`;
     streamIdRef.current = streamId;
@@ -290,6 +355,13 @@ export const useCommunityLive = ({
     setActiveStreamId(streamId);
 
     const channel = supabase.channel(signalChannelName(streamId), { config: { broadcast: { self: false } } });
+    signalChannelRef.current = channel;
+    clearBroadcastConnectTimeout();
+    broadcastConnectTimeoutRef.current = setTimeout(() => {
+      if (broadcastAttemptRef.current !== broadcastAttempt || roleRef.current !== 'starting') return;
+      setError('This live could not connect to public discovery. Check the connection and try again.');
+      resetToIdle('error');
+    }, 20000);
     channel
       .on('broadcast', { event: 'viewer-join' }, ({ payload }) => {
         if (!payload?.from) return;
@@ -327,15 +399,40 @@ export const useCommunityLive = ({
         if (pc) { try { pc.close(); } catch (_) { /* already closed */ } peerConnectionsRef.current.delete(payload.from); }
       })
       .subscribe(async (status) => {
-        if (status !== 'SUBSCRIBED') return;
+        if (broadcastAttemptRef.current !== broadcastAttempt) {
+          supabase.removeChannel(channel);
+          return;
+        }
+        if (status !== 'SUBSCRIBED') {
+          if ((roleRef.current === 'starting' || roleRef.current === 'broadcasting') && (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')) {
+            setError('Could not connect this public live to the platform. Check the connection and try again.');
+            resetToIdle('error');
+          }
+          return;
+        }
+        if (roleRef.current !== 'starting') return;
         signalChannelRef.current = channel;
-        await presenceChannelRef.current?.track({
-          userId: selfIdRef.current,
-          name: selfNameRef.current || 'Someone',
-          role: 'broadcaster',
-          streamId,
-          startedAt: new Date().toISOString(),
-        });
+        try {
+          const presenceChannel = presenceChannelRef.current;
+          if (!presenceChannel) throw new Error('The public live presence channel is not connected.');
+          const presenceStatus = await presenceChannel.track({
+            userId: selfIdRef.current,
+            name: selfNameRef.current || 'Someone',
+            role: 'broadcaster',
+            streamId,
+            startedAt: new Date().toISOString(),
+          });
+          if (presenceStatus && presenceStatus !== 'ok') throw new Error(`Presence tracking returned ${presenceStatus}.`);
+        } catch (err) {
+          if (broadcastAttemptRef.current === broadcastAttempt) {
+            setError(err?.message || 'Could not publish this live to other users. Check the connection and try again.');
+            resetToIdle('error');
+          }
+          return;
+        }
+        if (broadcastAttemptRef.current !== broadcastAttempt || roleRef.current !== 'starting') return;
+        clearBroadcastConnectTimeout();
+        roleRef.current = 'broadcasting';
         setRole('broadcasting');
         elapsedTimerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
         // Best-effort: push a "X is live" alert to everyone's phone. Never
@@ -351,7 +448,7 @@ export const useCommunityLive = ({
           } catch (err) { console.warn('[useCommunityLive] failed to notify:', err); }
         }
       });
-  }, [canBroadcast, captureAudio, initialFacingMode, createBroadcasterPeer, send, flushPendingIce]);
+  }, [canBroadcast, captureAudio, initialFacingMode, createBroadcasterPeer, send, flushPendingIce, resetToIdle]);
 
   const stopLive = useCallback(() => {
     if (roleRef.current !== 'broadcasting') return;
@@ -366,34 +463,62 @@ export const useCommunityLive = ({
   const watch = useCallback((streamId) => {
     const target = liveStreamsRef.current.find((s) => s.streamId === streamId);
     if (roleRef.current !== 'idle' || !target || !selfIdRef.current) return;
+    const watchAttempt = ++watchAttemptRef.current;
+    roleRef.current = 'watching';
+    setRole('watching');
     setError('');
     setEndReason('');
+    remoteStreamRef.current = null;
+    setRemoteStream(null);
     const { broadcasterId, broadcasterName } = target;
     streamIdRef.current = streamId;
     broadcasterIdRef.current = broadcasterId;
     setActiveStreamId(streamId);
 
     const channel = supabase.channel(signalChannelName(streamId), { config: { broadcast: { self: false } } });
+    signalChannelRef.current = channel;
+    let joined = false;
+    const isCurrentWatch = () => watchAttemptRef.current === watchAttempt && streamIdRef.current === streamId;
     channel
       .on('broadcast', { event: 'offer' }, async ({ payload }) => {
-        if (!payload || payload.target !== selfIdRef.current) return;
+        if (!isCurrentWatch() || !payload || payload.target !== selfIdRef.current) return;
+        if (viewerPcRef.current) { try { viewerPcRef.current.close(); } catch (_) { /* already closed */ } }
         const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         viewerPcRef.current = pc;
         pc.onicecandidate = (event) => {
-          if (event.candidate) send('ice', { target: broadcasterId, candidate: event.candidate });
+          if (isCurrentWatch() && event.candidate) send('ice', { target: broadcasterId, candidate: event.candidate });
         };
-        pc.ontrack = (event) => { const [s] = event.streams; if (s) setRemoteStream(s); };
+        pc.ontrack = (event) => {
+          if (!isCurrentWatch() || viewerPcRef.current !== pc) return;
+          const stream = event.streams?.[0];
+          if (stream) {
+            remoteStreamRef.current = stream;
+            clearViewerConnectTimeout();
+            setRemoteStream(stream);
+          }
+          else if (event.track) setRemoteStream((current) => {
+            const merged = current || new MediaStream();
+            if (!merged.getTracks().some((track) => track.id === event.track.id)) merged.addTrack(event.track);
+            remoteStreamRef.current = merged;
+            clearViewerConnectTimeout();
+            return merged;
+          });
+        };
         pc.onconnectionstatechange = () => {
-          if (roleRef.current !== 'watching') return;
+          if (!isCurrentWatch() || roleRef.current !== 'watching' || viewerPcRef.current !== pc) return;
           if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-            resetToIdle('ended');
+            setError('The live connection dropped. Reconnecting to the latest stream…');
+            resetToIdle('error');
           } else if (pc.connectionState === 'disconnected') {
             // Give a flaky mobile network a chance to recover before we tell
             // the viewer the stream ended out from under them.
             setError('Connection unstable — reconnecting…');
             setTimeout(() => {
               if (viewerPcRef.current !== pc || roleRef.current !== 'watching') return;
-              if (pc.connectionState === 'disconnected') resetToIdle('ended');
+              if (pc.connectionState === 'disconnected') {
+                setError('The live connection dropped. Reconnecting to the latest stream…');
+                resetToIdle('error');
+              }
               else if (pc.connectionState === 'connected') setError('');
             }, RECONNECT_GRACE_MS);
           } else if (pc.connectionState === 'connected') {
@@ -402,14 +527,17 @@ export const useCommunityLive = ({
         };
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          if (!isCurrentWatch() || viewerPcRef.current !== pc) return;
           await flushPendingIce(pc, broadcasterId);
+          if (!isCurrentWatch() || viewerPcRef.current !== pc) return;
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
+          if (!isCurrentWatch() || viewerPcRef.current !== pc) return;
           send('answer', { target: broadcasterId, sdp: answer });
         } catch (err) { console.warn('[useCommunityLive] failed to answer broadcaster:', err); }
       })
       .on('broadcast', { event: 'ice' }, async ({ payload }) => {
-        if (!payload || payload.target !== selfIdRef.current || !payload.candidate) return;
+        if (!isCurrentWatch() || !payload || payload.target !== selfIdRef.current || !payload.candidate) return;
         const pc = viewerPcRef.current;
         if (pc?.remoteDescription) {
           try { await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)); } catch (_) { /* stale candidate */ }
@@ -420,14 +548,45 @@ export const useCommunityLive = ({
         }
       })
       .on('broadcast', { event: 'stream-ended' }, () => {
-        resetToIdle('ended');
+        if (isCurrentWatch()) resetToIdle('ended');
       })
       .subscribe(async (status) => {
-        if (status !== 'SUBSCRIBED') return;
-        signalChannelRef.current = channel;
-        await presenceChannelRef.current?.track({ userId: selfIdRef.current, name: selfNameRef.current || 'Someone', role: 'viewer', streamId });
+        if (!isCurrentWatch()) {
+          supabase.removeChannel(channel);
+          return;
+        }
+        if (status !== 'SUBSCRIBED') {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            setError('Could not connect to this live stream. Try again when the connection is ready.');
+            resetToIdle('error');
+          }
+          return;
+        }
+        if (joined) return;
+        joined = true;
+        try {
+          const tracking = presenceChannelRef.current?.track({ userId: selfIdRef.current, name: selfNameRef.current || 'Someone', role: 'viewer', streamId });
+          Promise.resolve(tracking).then((presenceStatus) => {
+            if (presenceStatus && presenceStatus !== 'ok') console.warn('[useCommunityLive] viewer presence status:', presenceStatus);
+          }).catch((err) => {
+            // Viewing must still connect when presence (used only for counts)
+            // is briefly unavailable; signaling and WebRTC carry the video.
+            console.warn('[useCommunityLive] viewer presence could not be tracked:', err);
+          });
+        } catch (err) {
+          // A synchronous presence failure must not block the video handshake.
+          console.warn('[useCommunityLive] viewer presence could not be tracked:', err);
+        }
+        if (!isCurrentWatch() || roleRef.current !== 'watching') return;
         send('viewer-join', {});
-        setRole('watching');
+        clearViewerConnectTimeout();
+        viewerConnectTimeoutRef.current = setTimeout(() => {
+          if (isCurrentWatch() && roleRef.current === 'watching' && !remoteStreamRef.current) {
+            setError('No video arrived from this live stream. Reconnecting…');
+            resetToIdle('error');
+          }
+        }, 15000);
+        clearElapsedTimer();
         elapsedTimerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
         void broadcasterName; // kept in liveStreams/activeStream for the UI; nothing further to do with it here
       });
@@ -565,7 +724,12 @@ export const useCommunityLive = ({
 
   // Full cleanup on unmount.
   useEffect(() => () => {
+    watchAttemptRef.current += 1;
+    broadcastAttemptRef.current += 1;
+    roleRef.current = 'idle';
     clearElapsedTimer();
+    clearBroadcastConnectTimeout();
+    clearViewerConnectTimeout();
     teardownMedia();
     closeSignalChannel();
     untrackSelfPresence();
