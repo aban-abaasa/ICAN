@@ -292,7 +292,6 @@ export const useCommunityLive = ({
             if (presenceStatus !== 'ok') {
               if (roleRef.current === 'starting' || roleRef.current === 'broadcasting') {
                 console.warn('[useCommunityLive] broadcaster presence track failed:', presenceStatus);
-                setError('Reconnecting to live discovery…');
                 schedulePresenceRetry();
               }
               return;
@@ -303,7 +302,6 @@ export const useCommunityLive = ({
           }).catch(() => {
             if (cancelled) return;
             if (roleRef.current === 'starting' || roleRef.current === 'broadcasting') {
-              setError('Reconnecting to live discovery…');
               schedulePresenceRetry();
             }
           });
@@ -311,7 +309,6 @@ export const useCommunityLive = ({
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         console.warn('[useCommunityLive] presence channel status:', status, channelError || 'No additional Realtime error details');
         setJoinedPresenceKey('');
-        setError('Live discovery could not connect. Reconnecting…');
         schedulePresenceRetry();
       }
     });
